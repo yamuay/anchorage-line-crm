@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch --show-current)",
+      "Bash(git rev-parse:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git switch:*)",
+      "Bash(git fetch:*)",
+      "Bash(git merge:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr edit:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr checks:*)",
+      "PowerShell(git status:*)",
+      "PowerShell(git diff:*)",
+      "PowerShell(git log:*)",
+      "PowerShell(git show:*)",
+      "PowerShell(git branch --show-current)",
+      "PowerShell(git add:*)",
+      "PowerShell(git commit:*)",
+      "PowerShell(git push:*)",
+      "PowerShell(git switch:*)",
+      "PowerShell(git fetch:*)",
+      "PowerShell(git merge:*)",
+      "PowerShell(git checkout -b:*)",
+      "PowerShell(gh pr create:*)",
+      "PowerShell(gh pr edit:*)",
+      "PowerShell(gh pr comment:*)",
+      "Bash(npm test:*)",
+      "Bash(node --test:*)",
+      "PowerShell(npm test:*)",
+      "PowerShell(node --test:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-codex-review.ps1:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-grok-critique.ps1:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-launchers.ps1)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-codex-review.ps1:*)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-grok-critique.ps1:*)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-launchers.ps1)"
+    ],
+    "deny": [
+      "Bash(git rebase:*)",
+      "Bash(git reset:*)",
+      "Bash(git tag:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr close:*)",
+      "Bash(gh pr review:*)",
+      "Bash(gh release:*)",
+      "PowerShell(git rebase:*)",
+      "PowerShell(git reset:*)",
+      "PowerShell(git tag:*)",
+      "PowerShell(git push --force:*)",
+      "PowerShell(git push -f:*)",
+      "PowerShell(gh pr merge:*)",
+      "PowerShell(gh pr close:*)",
+      "PowerShell(gh pr review:*)",
+      "PowerShell(gh release:*)",
+      "Read(/.env)",
+      "Read(/.env.*)",
+      "Edit(/.env)",
+      "Edit(/.env.*)",
+      "Read(/.dev.vars)",
+      "Read(/.dev.vars.*)",
+      "Edit(/.dev.vars)",
+      "Edit(/.dev.vars.*)"
+    ],
+    "ask": [
+      "Bash(npm run deploy:*)",
+      "Bash(npx wrangler deploy:*)",
+      "Bash(npx wrangler d1 execute:*)",
+      "Bash(npx wrangler secret:*)",
+      "PowerShell(npm run deploy:*)",
+      "PowerShell(npx wrangler deploy:*)",
+      "PowerShell(npx wrangler d1 execute:*)",
+      "PowerShell(npx wrangler secret:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

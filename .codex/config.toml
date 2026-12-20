@@ -1,0 +1,5 @@
+# アンカレ・ステップ（anchorage-line-crm）のプロジェクト用 Codex 設定。
+# Codex はレビュー専用（scripts/run-codex-review.ps1 が -s read-only・--ephemeral で起動する）。
+# このプロジェクトでは Codex に MCP サーバーを 1 つも渡さない。Cloudflare・LINE・Google などの
+# 書き込みができる道具をレビュー役に持たせないため。足すときは持ち主の承認を取る。
+# ユーザー側（~/.codex/config.toml）の MCP サーバーは、ランチャーがレビューのたびに止める。

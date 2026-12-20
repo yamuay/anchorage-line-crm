@@ -1,0 +1,63 @@
+# CI（アンカレ・ステップ。anchorage-smash-studio の開発ハーネスから導入、2026-12-20 OPS-001）。
+# すべての PR で動く。main への push では動かさない（PR で同じ内容が通っているため。Actions の無料枠を守る）。
+# main を確かめたいときは Actions の画面から手で動かす（Run workflow）。
+# 自動で確かめられることだけを入れる。LINE で実際に触って確かめる受け入れは、人の確認として残す。
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "review_feedback/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: guard のテスト（.claude/hooks/test_guard.py）
+        run: python .claude/hooks/test_guard.py
+
+      - name: 依存パッケージを入れる
+        run: npm ci
+
+      - name: 自動テスト（npm test）
+        run: npm test
+
+  # Codex・Grok のランチャーの部品のテスト（Windows PowerShell 5.1 で、開発 PC と同じ）。
+  # Codex や Grok は起動しない。Windows は Actions の分数が 2 倍なので短く保つ。
+  launchers:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: guard のテスト（Windows だけの項目）
+        run: python .claude/hooks/test_guard.py
+
+      - name: ランチャーの部品のテスト（オフライン。Codex・Grok は起動しない）
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-launchers.ps1

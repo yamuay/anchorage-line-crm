@@ -1,0 +1,27 @@
+# progress — セッションの記録
+
+> セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
+> 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
+
+## OPS-001 Codex・Grok のレビュー体制 — Claude 2026-12-20
+
+> Ryota 2026-12-20「anchorage-smash-studio のように Codex や Grok でもレビューするようにハーネス体制を組んでください」。ブランチ `ops-001-review-harness`。
+
+- **変更ファイル**: `CLAUDE.md`、`AGENTS.md`、`docs/MERGE_PROCEDURE.md`、`progress.md`、`feature_list.json`、`.claude/`（settings・guard・session_start・team-cycle・concept-brief）、`.codex/config.toml`、`.grok/config.toml`、`scripts/run-codex-review.ps1`・`run-grok-critique.ps1`・`launcher-common.ps1`・`list-codex-mcp-servers.py`・`test-launchers.ps1`、`.github/`（CI・PR の書式）、`README.md`、`.gitignore`、`package.json`（test の書き方）
+- **しくみ**: anchorage-smash-studio の `docs/harness/install.py` でテンプレートを入れ、ランチャー 2 本と `/team-cycle` を写して、このプロジェクト用（npm test、LINE・D1・個人情報の重点、Codex に MCP を渡さない）に書き換えた。
+- **自分の解釈で決めたこと**: `npm test` の `node --test test/` が Node 22 ではフォルダを読めず失敗したので、`node --test "test/*.test.js"` に直した（Windows でも同じ書き方で動く）。自動マージは「いいえ」（持ち主が決めるまで）。deploy・本番 D1・secret は settings の ask（毎回たずねる）。凍結ファイルは無し。Grok に渡さないものに「お客様の情報（名前・LINE のユーザー ID・トークの文面）」を足した。
+- **PASS**: `python3 .claude/hooks/test_guard.py`（Linux, ALL PASS）、`npm test`（Node 22, 62 件 PASS）、guard の手動確認（codex・grok の直接起動、main への push、gh pr merge が止まり、ランチャーと npm test は通る）
+- **NOT RUN**: `scripts/test-launchers.ps1`（Windows で。CI の launchers ジョブで回る）、実際の Codex・Grok の起動（PC で確かめる）
+- **人が確かめる項目**: (1) GitHub の Codex 連携がこのリポジトリに入っているか（`@codex review` に返事が来るか） (2) 自動マージを許すか (3) `main` のブランチ保護を入れるか
+
+## <作業 ID> <ひとことの題> — <担当> <YYYY-MM-DD>
+
+> 持ち主の指示（日付と言葉をそのまま）。ブランチ `<名前>`（PR #<番号>）。
+
+- **変更ファイル**:
+- **しくみ**:
+- **自分の解釈で決めたこと**:
+- **PASS**: （実行した確認と、コマンド・対象のバージョン）
+- **NOT RUN**: （実行していない確認と、その理由）
+- **レビューの指摘と対応**:
+- **人が確かめる項目**: (1) (2) (3)
