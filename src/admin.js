@@ -1,5 +1,6 @@
 import { VIEWER, esc, page, thumb } from './html.js';
 import { STORES } from './engine.js';
+import { COUPONS } from './config/content.js';
 import { RICH_MENUS } from './config/richmenus.js';
 import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
@@ -152,6 +153,13 @@ export async function handleAdmin(req, env, engine, line) {
       if (form.op === 'tag_remove') { await engine.applyActions(id, { tagsRemove: [form.tag] }); flash = 'タグを外しました。'; }
       if (form.op === 'menu' && RICH_MENUS[form.menu]) { await engine.setMenu(id, form.menu); flash = 'メニューを切り替えました。'; }
       if (form.op === 'unschedule') { await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = '予約を取り消しました。'; }
+      if (form.op === 'coupon_use') {
+        // 店頭でクーポン画面を見せてもらえなかったとき用。期限内・未使用のものだけ
+        const now = engine.now();
+        const r = await db.prepare('UPDATE coupons SET used_at=? WHERE token=? AND user_id=? AND used_at IS NULL AND expires_at>?').bind(now, form.token || '', id, now).run();
+        if (r.meta?.changes) { const c = await db.prepare('SELECT kind FROM coupons WHERE token=?').bind(form.token).first(); await engine.log(id, 'coupon_used', `${c.kind} (${me.name})`); flash = 'クーポンを使用済みにしました。'; }
+        else flash = 'このクーポンは使用済みか、期限が切れています。';
+      }
       if (form.op === 'note') { await engine.upsertUser(id, { note: form.note }); flash = 'メモを保存しました。'; }
       await engine.log(id, 'admin', `${form.op} (${me.name})`);
       await engine.processDue({ maxRounds: 3, maxQueries: 20 });
@@ -165,6 +173,7 @@ export async function handleAdmin(req, env, engine, line) {
     const enr = (await db.prepare('SELECT * FROM enrollments WHERE user_id=? ORDER BY id DESC LIMIT 20').bind(id).all()).results;
     const ev = (await db.prepare('SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 30').bind(id).all()).results;
     const templates = (await db.prepare('SELECT title, body FROM templates ORDER BY title').all()).results;
+    const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
     const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
     const scenarios = await engine.scenarios();
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
@@ -182,6 +191,12 @@ export async function handleAdmin(req, env, engine, line) {
         <p>画像URL（任意・https）<input name="image" size="40" value="${esc(draft.image)}"></p><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>`}
         ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc((b.text || '[画像]').slice(0, 60))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+      <div class="card" id="coupons"><b>クーポン</b>
+        ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
+          const now = engine.now();
+          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button class="sub">使用済みにする</button></form>`;
+          return `<tr><td><a href="/c/${esc(c.token)}" target="_blank" rel="noreferrer">${esc(COUPONS[c.kind]?.title || c.kind)}</a></td><td>${fmt(c.issued_at)}</td><td>${fmt(c.expires_at)}</td><td>${state}</td></tr>`;
+        }).join('')}</table>` : '<p class="small">まだ発行していません。</p>'}</div>
       <div class="card"><b>入会完了（アンカレ・ラウンジ登録後に押す）</b><br>
         ${Object.entries(STORES).map(([k, s]) => `<form method="post" style="display:inline"><input type="hidden" name="op" value="join_done"><input type="hidden" name="store" value="${k}"><button>${esc(s.name)}</button></form>`).join(' ')}</div>
       <div class="card">
