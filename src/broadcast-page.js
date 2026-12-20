@@ -54,7 +54,7 @@ async function statusPage(db, id, me) {
     ${sending ? `<script type="application/json" id="run">${json({ id })}</script><script>${RUNNER}</script>` : ''}`;
 }
 
-export async function broadcastPage(db, url, me = { role: 'owner' }, quota = null) {
+export async function broadcastPage(db, url, me = { role: 'owner' }, quota = null, publicUrl = '') {
   const id = Number(url.searchParams.get('id')) || 0;
   if (id) return statusPage(db, id, me);
   const draftId = Number(url.searchParams.get('draft')) || 0;
@@ -83,7 +83,7 @@ export async function broadcastPage(db, url, me = { role: 'owner' }, quota = nul
           <p>友だち追加日 <input type="date" id="s-from"> 〜 <input type="date" id="s-to"></p><p><button type="button" class="sub" id="count">人数を数える</button> <b id="segcount"></b></p></div>
         <p>本文のURL <select id="track"><option value="">計測しない</option><option value="count">クリック数を計る</option><option value="person">誰がクリックしたかも記録（1人ずつ送信）</option></select></p>
         <div id="person" hidden><p>クリックした人に付けるタグ <input id="t-tag" list="tags" maxlength="100"></p><p>クリックした人に始めるシナリオ <select id="t-scenario"><option value="">なし</option>${options(Object.entries(SCENARIOS).map(([k, s]) => [k, `${k}: ${s.name}`]))}</select></p></div>
-        <p class="small">計測すると、本文のURLは ${esc(url.origin)}/l/… という短いURLに変わります。</p>
+        <p class="small">計測すると、本文のURLは ${esc((publicUrl || url.origin).replace(/\/$/, ''))}/l/… という短いURLに変わります。</p>
         <p>送信日時（空なら今すぐ） <input type="datetime-local" id="at"></p>
         <p class="small">使う通数は人数分です（吹き出しが複数でも1人1通）。名前やクーポンを差し込むと1人ずつ送るため、人数が多いと数分かかります。</p>
         <p><label><input type="checkbox" id="ok"> 内容と送信先を確認しました</label></p><button type="button" id="send">送信する</button></div>`}

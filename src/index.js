@@ -20,6 +20,13 @@ export default {
     const engine = new Engine(env, line);
     const p = url.pathname;
 
+    // 旧URL（crm.anchorage.asia）→ 正URL（step.anchorage.asia）へ 301。パスとクエリはそのまま。
+    // LINE の Webhook は転送を追わないため、/webhook だけは旧URLでもそのまま処理する。
+    const moved = legacyRedirect(url, env);
+    if (moved && p !== '/webhook') return Response.redirect(moved, 301);
+
+    if (p === '/') return Response.redirect(`${url.origin}/admin`, 302);
+
     if (p === '/webhook' && req.method === 'POST') {
       const body = await req.text();
       if (!(await verifySignature(env.LINE_CHANNEL_SECRET, body, req.headers.get('x-line-signature')))) return new Response('bad signature', { status: 401 });
@@ -69,6 +76,16 @@ export default {
     })());
   },
 };
+
+// 旧ホストへのリクエストなら、正URLでの同じパス・クエリを返す（それ以外は null）
+export function legacyRedirect(url, env) {
+  const legacy = String(env.LEGACY_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (!legacy.includes(url.hostname.toLowerCase())) return null;
+  let target;
+  try { target = new URL(env.PUBLIC_URL); } catch { return null; }
+  if (target.hostname.toLowerCase() === url.hostname.toLowerCase()) return null;
+  return `${target.origin}${url.pathname}${url.search}`;
+}
 
 async function serveMedia(req, env, file) {
   if (!/^[\w.-]+$/.test(file)) return new Response('bad', { status: 400 });
