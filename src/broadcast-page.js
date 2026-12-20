@@ -1,7 +1,7 @@
 // 一斉配信の画面
 import { esc, thumb } from './html.js';
 import { STORES } from './config/content.js';
-import { SCENARIOS } from './engine.js';
+import { loadScenarios } from './scenarios.js';
 import { quotaText } from './extra-pages.js';
 import { MAP } from './emoji.js';
 import { CLIENT, RUNNER } from './broadcast-client.js';
@@ -9,10 +9,10 @@ import { FIELDS, MAX_BUBBLES, MAX_TEXT, TARGETS, targetCounts, targetLabel, prog
 
 const fmt = (ms) => (ms ? new Date(ms + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16) : '');
 const STATUS = { scheduled: '予約中', preparing: '準備中', sending: '送信中', paused: '一時停止', done: '完了', cancelled: '中止' };
-const json = (v) => JSON.stringify(v).replaceAll('<', '\\u003c');
-const EMOJI = [...new Set(['😊', '😄', '😆', '😍', '🤩', '😉', '😂', '🥺', '😭', '😅', '🙏', '👍', '👏', '💪', '🙌', '👋', '🎉', '✨', '🔥', '❤️', '🥊', '🥋', '🏃', '🏆', '📅', '⏰', '📍', '📣', '🎁', '🆕', '⭐', '✅', '⚠️', '➡️', '⬇️', ...Object.values(MAP)])];
+export const json = (v) => JSON.stringify(v).replaceAll('<', '\\u003c');
+export const EMOJI = [...new Set(['😊', '😄', '😆', '😍', '🤩', '😉', '😂', '🥺', '😭', '😅', '🙏', '👍', '👏', '💪', '🙌', '👋', '🎉', '✨', '🔥', '❤️', '🥊', '🥋', '🏃', '🏆', '📅', '⏰', '📍', '📣', '🎁', '🆕', '⭐', '✅', '⚠️', '➡️', '⬇️', ...Object.values(MAP)])];
 
-const CSS = `<style>
+export const CSS = `<style>
 .bc{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}@media(max-width:760px){.bc{grid-template-columns:minmax(0,1fr)}}
 .bb{border:1px solid #ddd;border-radius:8px;padding:10px;margin:10px 0;background:#fafafa}.bb header{display:flex;gap:6px;align-items:center;margin-bottom:8px}.bb header b{flex:1}
 .bb textarea{box-sizing:border-box;min-height:150px}.bb input[type=url]{width:100%;box-sizing:border-box}.tools{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
@@ -82,7 +82,7 @@ export async function broadcastPage(db, url, me = { role: 'owner' }, quota = nul
           <p>店舗 <select id="s-store"><option value="">指定しない</option>${options(Object.entries(STORES).map(([k, s]) => [k, s.name]))}</select> 区分 <select id="s-member"><option value="">指定しない</option><option value="1">メンバー</option><option value="0">見込み客</option></select></p>
           <p>友だち追加日 <input type="date" id="s-from"> 〜 <input type="date" id="s-to"></p><p><button type="button" class="sub" id="count">人数を数える</button> <b id="segcount"></b></p></div>
         <p>本文のURL <select id="track"><option value="">計測しない</option><option value="count">クリック数を計る</option><option value="person">誰がクリックしたかも記録（1人ずつ送信）</option></select></p>
-        <div id="person" hidden><p>クリックした人に付けるタグ <input id="t-tag" list="tags" maxlength="100"></p><p>クリックした人に始めるシナリオ <select id="t-scenario"><option value="">なし</option>${options(Object.entries(SCENARIOS).map(([k, s]) => [k, `${k}: ${s.name}`]))}</select></p></div>
+        <div id="person" hidden><p>クリックした人に付けるタグ <input id="t-tag" list="tags" maxlength="100"></p><p>クリックした人に始めるシナリオ <select id="t-scenario"><option value="">なし</option>${options(Object.entries(await loadScenarios(db)).filter(([, s]) => s.enabled).map(([k, s]) => [k, `${k}: ${s.name}`]))}</select></p></div>
         <p class="small">計測すると、本文のURLは ${esc((publicUrl || url.origin).replace(/\/$/, ''))}/l/… という短いURLに変わります。</p>
         <p>送信日時（空なら今すぐ） <input type="datetime-local" id="at"></p>
         <p class="small">使う通数は人数分です（吹き出しが複数でも1人1通）。名前やクーポンを差し込むと1人ずつ送るため、人数が多いと数分かかります。</p>

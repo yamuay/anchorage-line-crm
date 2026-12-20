@@ -1,6 +1,6 @@
 // 一斉配信：内容の確認、下書き、送信待ちの処理、画像・動画のアップロード
 import { STORES } from './config/content.js';
-import { SCENARIOS } from './engine.js';
+import { loadScenarios } from './scenarios.js';
 import { checkSendAt } from './extras.js';
 import { trackBubbles } from './links.js';
 
@@ -55,10 +55,10 @@ export async function countTarget(db, target) {
   const t = resolveTarget(target);
   return (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE ${t.where}`).bind(...t.binds).first()).n;
 }
-function cleanTrack(t) {
+async function cleanTrack(db, t) {
   if (!t || !['count', 'person'].includes(t.mode)) return null;
   const tag = String(t.tag || '').trim().slice(0, 100), scenario = String(t.scenario || '');
-  if (scenario && !Object.hasOwn(SCENARIOS, scenario)) bad('シナリオが正しくありません。');
+  if (scenario && !Object.hasOwn(await loadScenarios(db), scenario)) bad('シナリオが正しくありません。');
   if (t.mode === 'count' && (tag || scenario)) bad('タグやシナリオを使うときは「誰がクリックしたかも記録」を選んでください。');
   return JSON.stringify({ mode: t.mode, tag: tag || null, scenario: scenario || null });
 }
@@ -109,13 +109,14 @@ export async function saveDraft(db, { id, title, bubbles }, now) {
 }
 
 // ---------- 管理者あてのテスト送信 ----------
-export async function sendTest(engine, bubbles) {
-  const list = cleanBubbles(bubbles);
+// ready=true は、確認済みの内容（シナリオのボタン付き質問など）をそのまま送る
+export async function sendTest(engine, bubbles, { ready = false, silent = false } = {}) {
+  const list = ready ? bubbles : cleanBubbles(bubbles);
   const staff = (await engine.db.prepare('SELECT * FROM users WHERE notify=1 AND blocked=0 LIMIT 10').all()).results;
   if (!staff.length) bad('テストの送り先がいません。友だちの画面で、自分の「新着通知を受け取る」をオンにしてください。');
   const ok = [], ng = [];
   for (const u of staff) {
-    try { await engine.line.push(u.user_id, await engine.render(u, list)); ok.push(u.display_name || '(名前なし)'); }
+    try { await engine.line.push(u.user_id, await engine.render(u, list), undefined, { silent }); ok.push(u.display_name || '(名前なし)'); }
     catch (e) { ng.push(`${u.display_name || '(名前なし)'}：${e.message}`); }
   }
   await engine.log(null, 'broadcast_test', `成功${ok.length} 失敗${ng.length}${ng.length ? ` ${ng[0].slice(0, 300)}` : ''}`);
@@ -126,7 +127,7 @@ export async function sendTest(engine, bubbles) {
 const uses = (list, re) => list.some((b) => b.type === 'text' && re.test(b.text));
 
 export async function createBroadcast(db, { target, bubbles, title, nonce, count, confirm, at, track }, now, publicUrl = '') {
-  const t = resolveTarget(target), sendAt = at ? checkSendAt(at, now) : null, tracking = cleanTrack(track);
+  const t = resolveTarget(target), sendAt = at ? checkSendAt(at, now) : null, tracking = await cleanTrack(db, track);
   if (confirm !== true) bad('確認のチェックを入れてください。');
   if (!/^[\w-]{16,64}$/.test(nonce || '')) bad('画面を開き直してください。');
   const list = cleanBubbles(bubbles);
