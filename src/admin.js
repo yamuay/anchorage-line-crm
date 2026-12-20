@@ -186,7 +186,7 @@ export async function handleAdmin(req, env, engine, line) {
   }
 
   // ---- 一斉配信 ----
-  if (p === '/admin/broadcast') return html('一斉配信', await broadcastPage(db, url, me, url.searchParams.get('id') ? null : await quota(line)));
+  if (p === '/admin/broadcast') return html('一斉配信', await broadcastPage(db, url, me, url.searchParams.get('id') ? null : await quota(line), env.PUBLIC_URL));
   // ---- リンク・集計・設定 ----
   if (p === '/admin/links') { const flash = req.method === 'POST' ? await createLink(db, form, engine.now()) : ''; return html('リンク', await linksPage(db, env, url, me, flash)); }
   if (p === '/admin/stats') return html('集計', await statsPage(db, engine.now(), await quota(line)));

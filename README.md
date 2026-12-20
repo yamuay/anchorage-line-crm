@@ -1,5 +1,9 @@
 # アンカレ・ステップ（アンカレッジのLINE配信・顧客管理。プロラインフリーの置き換え）
 
+> **スタッフ向けの正しいURLは https://step.anchorage.asia/admin です。**
+> 旧URL https://crm.anchorage.asia は step へ自動で転送されます（301。パスとクエリはそのまま）。LINE の Webhook だけは旧URLでも受け付けます。
+> ログイン画面の表示（Basic 認証の realm）は `ANCHORAGE STEP` です。ユーザー名にログインID（オーナーは任意）、パスワードを入れます。
+
 Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用のCRMです。
 プロラインで「いま稼働している運用」だけを移しています（内容は `src/config/` を参照）。
 

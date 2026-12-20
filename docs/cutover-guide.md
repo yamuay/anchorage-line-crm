@@ -35,10 +35,10 @@
 
   | 店舗 | 新しいURL |
   |---|---|
-  | 大橋 | https://crm.anchorage.asia/j/ohashi |
-  | 博多 | https://crm.anchorage.asia/j/hakata |
-  | 荒江 | https://crm.anchorage.asia/j/arae |
-  | 長浜 | https://crm.anchorage.asia/j/nagahama |
+  | 大橋 | https://step.anchorage.asia/j/ohashi |
+  | 博多 | https://step.anchorage.asia/j/hakata |
+  | 荒江 | https://step.anchorage.asia/j/arae |
+  | 長浜 | https://step.anchorage.asia/j/nagahama |
 
   このQRは本番アカウントを開きます。CRMが申込に答えるのは切替後なので、**掲示の差し替えは切替当日**に行います
 - [ ] ホームページ・Instagram・Googleマップ・チラシなどに、プロラインのURL（`autosns.jp` や `liff.line.me` を含むもの）がないか確かめる。あれば差し替え先をClaudeに聞く
@@ -127,7 +127,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 
 1. LINE Developers の「Messaging API設定」で、Webhook URLを次のように変える
 
-   `https://crm.anchorage.asia/webhook`
+   `https://step.anchorage.asia/webhook`
 2. 「検証」を押し、成功と出ることを確かめる
 3. 「Webhookの利用」がオンになっていることを確かめる
 4. LINE公式アカウントの管理画面の「応答設定」で、あいさつメッセージと応答メッセージがオフになっていることを確かめる（オンだと返信が二重になります）
@@ -171,7 +171,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 | 入会完了の処理 | プロラインでシナリオ移動 | 友だち詳細の「入会完了」で店舗のボタンを押す |
 | 一斉配信 | プロライン | 管理画面の「一斉配信」 |
 
-管理画面：https://crm.anchorage.asia/admin
+管理画面：https://step.anchorage.asia/admin
 
 ---
 
