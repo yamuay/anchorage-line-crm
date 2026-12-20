@@ -8,14 +8,32 @@ import { runRules } from './rules.js';
 const AUTH = 'https://access.line.me/oauth2/v2.1/authorize';
 const TOKEN = 'https://api.line.me/oauth2/v2.1/token';
 const VERIFY = 'https://api.line.me/oauth2/v2.1/verify';
-const COOKIE = 'step_inflow';
 
 export const loginReady = (env) => !!(env.LINE_LOGIN_CHANNEL_ID && env.LINE_LOGIN_CHANNEL_SECRET);
 const addUrl = (env) => `https://line.me/R/ti/p/${encodeURIComponent(env.LINE_OA_ID || '')}`;
 export const destination = (env, link) => link.url || addUrl(env);
 const callback = (env, url) => `${(env.PUBLIC_URL || url.origin).replace(/\/$/, '')}/f/callback`;
 const redirect = (to, headers = {}) => new Response(null, { status: 302, headers: { location: to, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...headers } });
-const cookieOf = (req) => (req.headers.get('cookie') || '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || '';
+// state の印：LINEアプリ内でログインすると、戻り先が別のブラウザ（Cookie なし）になることがある。
+// そのため Cookie に頼らず、リンクのコード・乱数・期限をチャネルシークレットで署名して照合する（10分有効）
+const STATE_TTL = 10 * 60e3;
+async function sign(env, text) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.LINE_LOGIN_CHANNEL_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`inflow:${text}`)))].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export async function makeState(env, code, now) {
+  const nonce = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const body = `${code}.${nonce}.${(now + STATE_TTL).toString(36)}`;
+  return `${body}.${await sign(env, body)}`;
+}
+// 正しければ ''、だめなら理由
+export async function checkState(env, state, now) {
+  const [code, nonce, exp, sig] = String(state || '').split('.');
+  if (!code || !nonce || !exp || !sig) return '印の形が違う';
+  if (sig !== (await sign(env, `${code}.${nonce}.${exp}`))) return '印が合わない';
+  if (Number.parseInt(exp, 36) < now) return '印の期限切れ（10分以上たってから戻った）';
+  return '';
+}
 
 // /f/コード：LINEログインへ。ログインの設定がまだなら、数えるだけで行き先へ
 export async function openInflow(req, env, engine, code) {
@@ -23,22 +41,21 @@ export async function openInflow(req, env, engine, code) {
   if (!link) return new Response('リンクが見つかりません', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   await engine.db.prepare('UPDATE links SET clicks=clicks+1, last_at=? WHERE id=?').bind(engine.now(), link.id).run();
   if (!loginReady(env)) return redirect(destination(env, link));
-  const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const q = new URLSearchParams({ response_type: 'code', client_id: env.LINE_LOGIN_CHANNEL_ID, redirect_uri: callback(env, new URL(req.url)), state: `${code}.${nonce}`, scope: 'openid profile', bot_prompt: 'aggressive' });
-  return redirect(`${AUTH}?${q}`, { 'set-cookie': `${COOKIE}=${nonce}; Path=/f/; Max-Age=600; HttpOnly; Secure; SameSite=Lax` });
+  const q = new URLSearchParams({ response_type: 'code', client_id: env.LINE_LOGIN_CHANNEL_ID, redirect_uri: callback(env, new URL(req.url)), state: await makeState(env, code, engine.now()), scope: 'openid profile', bot_prompt: 'aggressive' });
+  return redirect(`${AUTH}?${q}`);
 }
 
 // LINEログインから戻ってきたところ
 export async function inflowCallback(req, env, engine, fetcher = fetch) {
   const url = new URL(req.url);
-  const [code, nonce] = String(url.searchParams.get('state') || '').split('.');
+  const state = url.searchParams.get('state') || '';
+  const [code] = state.split('.');
   const link = /^\w{8}$/.test(code || '') ? await engine.db.prepare("SELECT * FROM links WHERE code=? AND kind='inflow'").bind(code).first() : null;
-  const done = (to) => redirect(to, { 'set-cookie': `${COOKIE}=; Path=/f/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
+  const done = (to) => redirect(to);
   if (!link) return new Response('リンクが見つかりません', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   // ログインを断った・別の画面から来た（なりすまし防止の印が合わない）ときは、理由だけ残して行き先へ
-  const cookie = cookieOf(req);
   const reason = !loginReady(env) ? 'ログインの設定がない' : !url.searchParams.get('code') ? `ログインが完了しなかった（${(url.searchParams.get('error') || '理由なし').replace(/[^\w ]/g, '').slice(0, 40)}）`
-    : !cookie ? '印のCookieがない（開いた画面と違うブラウザに戻った可能性）' : !nonce || nonce !== cookie ? '印が合わない（古い画面から戻った可能性）' : '';
+    : await checkState(env, state, engine.now());
   if (reason) { await engine.log(null, 'inflow_skip', `${code}: ${reason}`); return done(destination(env, link)); }
   try {
     const tok = await fetcher(TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: callback(env, url), client_id: env.LINE_LOGIN_CHANNEL_ID, client_secret: env.LINE_LOGIN_CHANNEL_SECRET }) });
