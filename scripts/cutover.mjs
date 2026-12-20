@@ -1,0 +1,43 @@
+// 切替当日に使うSQLを作る（このスクリプト自体は通信も書き込みもしない）。画面には件数だけを出す
+// 使い方:
+//   node scripts/cutover.mjs <書き出し.json> --until "2027-01-06 09:00" --match <match.json> [--menus <menus.json>] [--out import-data/cutover]
+//     --until  プロラインの配信を止めた日時（日本時間）。これ以降の予定だけをCRMで再開する
+//     --menus  link-menus.mjs --read の結果。お客様に今表示されているメニューを引き継ぐ
+// できるファイル（この順に流す）:
+//   1-clear-test.sql  テスト用のデータを消す（取り込んだプロラインの履歴とリッチメニューの登録は残す）
+//   2-users.sql       友だち・店舗・会員状態・タグを入れる
+//   3-held.sql        配信途中のシナリオを「保留」で入れる（まだ送信されない）
+//   4-start.sql       保留を解除して配信を始める。プロラインの配信停止と本番の動作確認が済んでから流す
+//   stop.sql          元に戻すとき用。CRMのシナリオ配信をすべて保留にする
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { convertAll, parseJst } from './lib/proline.mjs';
+import { buildCutover } from './lib/cutover.mjs';
+
+const args = process.argv.slice(2);
+const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
+const die = (m) => { console.error(m); process.exit(1); };
+const json = (f) => (f ? JSON.parse(readFileSync(f, 'utf8')) : {});
+const until = parseJst(opt('--until')), out = opt('--out');
+if (!args[0] || args[0].startsWith('--') || until == null || !opt('--match')) die('使い方はこのファイルの先頭を見てください');
+const data = json(args[0]), match = json(opt('--match'));
+const newest = Object.values(data.rooms).flat().reduce((a, m) => Math.max(a, parseJst(m.created_at) || 0), 0);
+const r = convertAll(data, { idMap: match.idMap, extra: match.extra });
+const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), now: Date.now() });
+const count = (l, f) => l.reduce((a, x) => { const k = f(x); a[k] = (a[k] || 0) + 1; return a; }, {});
+console.log(JSON.stringify({
+  履歴の最新: new Date(newest + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' '),
+  友だち: { 合計: c.users.length, 送信可能: c.users.filter((u) => !u.blocked).length, ブロック中: c.users.filter((u) => u.blocked).length, メンバー: c.users.filter((u) => u.member).length },
+  タグ: r.tags.length, メニュー: count(c.users.filter((u) => !u.blocked), (u) => u.rich_menu || '未決定'),
+  再開する人: new Set(c.held.map((h) => h.user_id)).size, 再開するシナリオ: count(c.held, (h) => h.scenario),
+  IDがなく再開できない人: c.noId, 店舗が未決定のメンバー: c.users.filter((u) => u.member && !u.blocked && !u.store).length,
+}, null, 2));
+if (newest < until - 24 * 3600e3) console.error('注意: 書き出しが --until より1日以上古いため、本番では使わず取り直してください');
+if (out) {
+  if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);
+  mkdirSync(out, { recursive: true });
+  for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
+  // link-menus.mjs --apply に渡す（送信できる人だけ）
+  writeFileSync(join(out, 'users-menu.json'), JSON.stringify(Object.fromEntries(c.users.filter((u) => !u.blocked && u.rich_menu).map((u) => [u.user_id, u.rich_menu]))));
+  console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
+}

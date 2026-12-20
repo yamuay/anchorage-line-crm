@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeD1 } from './fakedb.js';
+import { Engine, SCENARIOS } from '../src/engine.js';
+import { convertAll } from '../scripts/lib/proline.mjs';
+import { resumePoints, TEMPLATES } from '../scripts/lib/resume.mjs';
+import { buildCutover } from '../scripts/lib/cutover.mjs';
+import { bulkGroups, keyById } from '../scripts/lib/menus.mjs';
+import { inbox } from '../src/messages.js';
+
+const jst = (s) => Date.parse(`${s}:00+09:00`), STOP = jst('2027-01-06T09:00');
+const sent = (s, i, at) => ({ id: at, message_type: 'text', message_template_id: TEMPLATES[s][i], created_at: at });
+const said = (content, at) => ({ id: at, message_type: 'text', content, reply_to: 1, created_at: at });
+const pts = (room) => resumePoints(room, STOP).map((p) => [p.scenario, p.step, p.next_at]);
+
+test('再開位置: テンプレートの対応は、全シナリオの全ステップにある', () => {
+  assert.deepEqual(Object.keys(TEMPLATES).sort(), Object.keys(SCENARIOS).sort());
+  for (const [s, sc] of Object.entries(SCENARIOS)) assert.equal(TEMPLATES[s].length, sc.steps.length, s);
+  const all = Object.values(TEMPLATES).flat(); assert.equal(new Set(all).size, all.length);
+});
+
+test('再開位置: 次に送る番号と時刻を決め、止まったもの・終わったものは再開しない', () => {
+  assert.deepEqual(pts([sent(44, 0, '2027/01/05 18:01:00')]), [['44', 1, jst('2027-01-06T18:00')]]);
+  assert.deepEqual(pts([sent(44, 0, '2026/12/20 18:01:00')]), []); // 予定を過ぎても次が来ていない
+  assert.deepEqual(pts([sent(44, 18, '2027/01/05 18:01:00')]), []); // 最後まで送り終えた
+  assert.deepEqual(pts([sent(21, 3, '2027/01/04 17:50:00')]), [['21', 4, jst('2027-01-11T18:00')]]); // 末尾 → 次のシナリオへ
+  assert.deepEqual(pts([sent(4, 0, '2027/01/05 18:01:00'), sent(26, 0, '2027/01/05 19:00:00')]).map((p) => p[0]), ['26']); // 回答で4は止まる
+  assert.deepEqual(pts([sent(44, 0, '2027/01/06 12:00:00')]), []); // 配信停止より後は見ない
+  assert.deepEqual(pts([said('#入会特典クーポン', '2027/01/05 12:00:00')]), [['30', 0, jst('2027-01-08T17:00')]]);
+  assert.deepEqual(pts([sent(53, 0, '2026/12/30 12:50:00')]), [['53', 1, jst('2027-01-06T22:00')]]);
+});
+
+const U = (n) => `U${String(n).padStart(32, '0')}`, pic = (n) => `https://autolinejp.s3.amazonaws.com/x/image_${U(n)}.jpg`;
+const data = { contacts: [
+  { id: 'a', displayName: "O'A", is_follow: true, profile_url: pic(1), tags: [{ name: '大橋' }, { name: 'メンバー' }] },
+  { id: 'b', displayName: 'B', is_follow: true, profile_url: pic(2), tags: [{ name: '見込み客' }] },
+  { id: 'c', displayName: 'C', is_follow: false, profile_url: pic(3), tags: [] },
+  { id: 'd', displayName: 'D', is_follow: true, profile_url: '', tags: [] }],
+rooms: Object.fromEntries(['a', 'b', 'c', 'd'].map((k) => [k, [sent(44, 0, '2027/01/05 18:01:00')]])) };
+
+test('切替: テスト用データだけを消し、保留のままでは送らず、開始後に1回だけ送る。二度流しても増えない', async () => {
+  const DB = fakeD1(), pushed = []; const line = { calls: 0, push: async (to) => pushed.push(to), linkMenu: async () => {} };
+  let now = STOP - 3600e3; const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now);
+  await e.upsertUser('Utest', { display_name: 'テスト' }); await e.enroll('Utest', '21'); await e.applyActions('Utest', { tagsAdd: ['大橋'] }); await e.record(['Utest'], [{ type: 'text', text: 'x' }], 'chat');
+  await DB.prepare("INSERT INTO messages (user_id,direction,kind,body,source,at,read,ext_id) VALUES (?,'in','text','前の履歴','proline',1,1,'p')").bind(U(1)).run();
+  const c = buildCutover(data, convertAll(data), { until: STOP, menus: { [U(2)]: 'prospect_join', [U(1)]: '知らない' }, now: STOP + 3600e3 });
+  assert.equal(c.noId, 1); now = STOP + 2 * 3600e3;
+  const run = (f) => DB.raw.exec(c.files[f]);
+  for (let i = 0; i < 2; i++) for (const f of ['1-clear-test.sql', '2-users.sql', '3-held.sql']) run(f);
+  const q = async (s) => (await DB.prepare(s).all()).results;
+  assert.deepEqual((await q('SELECT user_id, rich_menu, blocked FROM users ORDER BY user_id')).map((u) => Object.values(u)), [[U(1), 'store_ohashi', 0], [U(2), 'prospect_join', 0], [U(3), 'prospect_trial', 1]]);
+  assert.deepEqual((await q('SELECT user_id, scenario, step, status FROM enrollments ORDER BY user_id')).map((x) => Object.values(x)), [[U(1), '44', 1, 'held'], [U(2), '44', 1, 'held']]);
+  assert.equal((await q('SELECT * FROM messages')).length, 1); assert.equal((await inbox(DB, { limit: 5, offset: 0 })).length, 1);
+  now = jst('2027-01-06T18:02'); await e.processDue(); assert.equal(pushed.length, 0);
+  await e.enroll(U(1), '44'); assert.equal((await q('SELECT * FROM enrollments')).length, 2); // 保留中は二重登録しない
+  await e.stopScenario(U(2), '44');
+  run('4-start.sql'); await e.processDue(); await e.processDue(); assert.deepEqual(pushed, [U(1)]);
+  run('stop.sql'); now += 30 * 86400e3; await e.processDue(); assert.equal(pushed.length, 1);
+  await e.upsertUser(U(9), { display_name: '切替後の人' }); run('1-clear-test.sql'); assert.equal((await q('SELECT * FROM users')).length, 4);
+});
+
+test('切替: 店舗を決められない会員は、表示中の店舗メニューから決める', () => {
+  const d = { contacts: [{ ...data.contacts[0], tags: ['大橋', '博多', 'メンバー'].map((name) => ({ name })) }], rooms: {} };
+  const c = buildCutover(d, convertAll(d), { until: STOP, menus: { [U(1)]: 'store_hakata' }, now: STOP });
+  assert.deepEqual([c.users[0].store, c.users[0].rich_menu], ['hakata', 'store_hakata']); assert.match(c.files['2-users.sql'], /'博多'/); assert.doesNotMatch(c.files['2-users.sql'], /'大橋'/);
+});
+
+test('メニュー: 表示中のメニューを見分け、500人ずつに分け、IDのないキーは報告する', () => {
+  const m = (richMenuId, chatBarText, text, name = 'x') => ({ richMenuId, chatBarText, name, areas: [{ action: { text } }] });
+  assert.deepEqual(keyById([m('r1', '▲アンカレッジメニュー▲', '#入会特典クーポン'), m('r2', '▲アンカレッジメニュー▲', '#無料体験クーポン'), m('r3', '▲アンカレッジ大橋メニュー▲', ''), m('r4', '▲アンカレッジ大橋メニュー▲', '', 'crm-store_ohashi')]), { r1: 'prospect_join', r2: 'prospect_trial', r3: 'store_ohashi' });
+  const users = Object.fromEntries(Array.from({ length: 1201 }, (_, i) => [`U${i}`, i < 1200 ? 'a' : 'b']));
+  const r = bulkGroups(users, { a: 'ra' }); assert.deepEqual(r.groups.map((g) => g[1].length), [500, 500, 200]); assert.deepEqual(r.missing, { b: 1 });
+});

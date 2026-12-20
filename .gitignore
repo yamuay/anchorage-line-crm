@@ -1,0 +1,22 @@
+node_modules/
+.wrangler/
+.media/
+.DS_Store
+*.log
+
+# 秘密情報（トークン・パスワード）
+.dev.vars*
+.env*
+*.env
+line-*.json
+
+# 個人情報を含む書き出し・取り込みデータ
+import-data/
+proline-export*.json
+proline-broadcast-drafts*.json
+*.csv
+*.xlsx
+
+# 作業中に作るSQL（データベースの定義 migrations/ だけを管理する）
+*.sql
+!migrations/*.sql

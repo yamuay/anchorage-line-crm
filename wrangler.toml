@@ -1,0 +1,30 @@
+name = "anchorage-line-crm"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# 公開URL：crm.anchorage.asia（従来の workers.dev のURLも残す）
+workers_dev = true
+routes = [{ pattern = "crm.anchorage.asia", custom_domain = true }]
+
+# 5分おきにステップ配信の送信待ちを処理
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anchorage-line-crm"
+database_id = "325d1131-dacc-4e78-a613-cfca2a4cb73a"
+
+[vars]
+LINE_OA_ID = "@anchoragekick"
+TZ_OFFSET_MIN = "540"
+# 定期実行（cron）の送信でも画像・クーポンのURLを作れるように固定
+PUBLIC_URL = "https://crm.anchorage.asia"
+
+# 秘密情報は `wrangler secret put` で登録：
+#   LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, ADMIN_PASSWORD
+
+# 画像・動画の保存先（管理画面「画像・動画」からプロラインの保存先をコピー）
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "anchorage-line-media"

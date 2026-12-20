@@ -1,0 +1,66 @@
+# アンカレ・ステップ（アンカレッジのLINE配信・顧客管理。プロラインフリーの置き換え）
+
+Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用のCRMです。
+プロラインで「いま稼働している運用」だけを移しています（内容は `src/config/` を参照）。
+
+## できること
+- 友だち追加・ブロック・ブロック解除の記録、タグ、店舗、会員状態
+- ステップ配信（シナリオ14本、待ち時間・配信時刻・次シナリオへの自動移動）
+- ボタン応答（会員か／最後に来た時期／通っている店舗／近い店舗）
+- リッチメニュー（店舗別4枚＋見込み客用タブ切替6枚）
+- キーワード応答（#無料体験クーポン、#入会特典クーポン、#物販料金表、#問い合わせ、入会申込）
+- クーポンページ（期限表示・スタッフが使用済みにするボタン）
+- 管理画面 `/admin`：友だち検索、**入会完了ボタン（店舗別）**、シナリオ登録・停止、タグ、メニュー切替、個別メッセージ、一斉配信、入会QR用URL
+- 入会申込QR：`/j/ohashi` `/j/hakata` `/j/arae` `/j/nagahama`
+- 一斉配信：吹き出し5つまで、画像・動画、下書き、テスト送信、予約、条件指定（タグ・店舗・区分・追加日）、URLのクリック計測
+- 未返信一覧、1人あての予約送信、返信の定型文、キーワード応答の追加と部分一致
+- 月別の集計、今月の通数の残り、スタッフごとのログイン（オーナー／スタッフ）
+- 参考にした機能と、取り込まなかった理由：`docs/features-from-line-harness.md`
+
+## 費用
+Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信は月数千通）。LINEの通数はこれまで通りLINE公式アカウントのプランで消費します。
+
+## ファイル
+| パス | 内容 |
+|---|---|
+| `src/config/content.js` | シナリオ・ボタン応答・キーワード・クーポンの文面と動作 |
+| `src/config/scenario44.js` | 過去動画シェア（19通） |
+| `src/config/richmenus.js` | リッチメニューのキーとタブ切替先 |
+| `src/engine.js` | ステップ配信・アクションの処理 |
+| `src/admin.js` | 管理画面 |
+| `scripts/` | リッチメニューのコピー、既定メニュー切替、画像/動画のコピー |
+| `test/` | 自動テスト（`npm test`） |
+
+## セットアップ手順
+作成済み：D1データベース `anchorage-line-crm`（テーブル作成済み、IDは wrangler.toml に記入済み）、R2バケット `anchorage-line-media`
+
+1. パソコンで `npm install` → `npx wrangler login`
+2. 秘密情報を登録（LINE Developers の Messaging API チャネルの値）
+   ```
+   npx wrangler secret put LINE_CHANNEL_SECRET
+   npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
+   npx wrangler secret put ADMIN_PASSWORD
+   ```
+3. `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
+4. リッチメニューをコピー
+   ```
+   LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
+   npx wrangler d1 execute anchorage-line-crm --remote --file=richmenus.sql
+   ```
+5. LINE Developers の Webhook URL を `https://…workers.dev/webhook` にして「Webhookの利用」をオン
+6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
+
+## テスト用アカウントでの検証（ステップ3）
+Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。
+リッチメニューはテスト用トークンを `LINE_CHANNEL_ACCESS_TOKEN`、本番のトークンを `LINE_SOURCE_ACCESS_TOKEN` に入れて手順4を実行すると、本番のメニューをテスト用にコピーできます。
+
+## 注意
+- プロラインの絵文字（(moon grin) など）は近いUnicode絵文字に置き換えています（`src/emoji.js`）
+- 新規会員フォロー4通目のアンケートフォーム誘導は、フォームを移さないため外しています
+- 入会申込QRは新しいURLになるため、店舗の掲示物の差し替えが必要です
+
+## 変更履歴の管理
+- 非公開リポジトリ：https://github.com/yamuay/anchorage-line-crm （ブランチ `main`）
+- 変更したら、テスト（`npm test`）に通してから、そのつどコミットして push します。
+- トークン、パスワード、お客様の情報、プロラインの書き出しデータはコミットしません（`.gitignore` で除外）。
+- データベースの中身と画像・動画はCloudflareにあり、このリポジトリには入りません。
