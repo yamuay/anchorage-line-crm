@@ -226,7 +226,15 @@ export async function handleAdmin(req, env, engine, line) {
       <table>${Object.entries(STORES).map(([k, s]) => `<tr><td>${esc(s.name)}</td><td><a href="${base}/j/${k}">${base}/j/${k}</a></td></tr>`).join('')}</table>`);
   }
 
+  // ---- 履歴取り込みの再実行（失敗したファイルを待ちに戻す。オーナーのみ） ----
+  if (p === '/admin/import/retry' && req.method === 'POST') {
+    await db.prepare("UPDATE import_chunks SET status='pending', attempts=0, error=NULL WHERE status='error'").run();
+    return new Response(null, { status: 303, headers: { location: '/admin' } });
+  }
+
   // ---- 友だち一覧・検索 ----
+  // 一覧は /admin（と /admin/friends）だけ。未実装の /admin/... は一覧に化けさせず 404 にする
+  if (!['/admin', '/admin/', '/admin/friends'].includes(p)) return html('見つかりません', '<h2>ページが見つかりません</h2><p>このページはまだありません。<a href="/admin">友だち一覧へ戻る</a></p>', 404);
   const q = url.searchParams.get('q') || '';
   const rows = (q
     ? await db.prepare('SELECT * FROM users WHERE display_name LIKE ? ORDER BY followed_at DESC LIMIT 100').bind(`%${q}%`).all()
@@ -235,7 +243,7 @@ export async function handleAdmin(req, env, engine, line) {
   const queued = await db.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE status='active'").first();
   const im = await importStatus(db, engine.now());
   return html('友だち', `<h2>友だち</h2>
-    ${im ? `<div class="card"><b>プロラインの履歴の取り込み：${im.pending ? '進行中' : im.errors ? '失敗あり' : '完了'}</b><br>${im.finished.toLocaleString('ja-JP')} / ${im.total.toLocaleString('ja-JP')}件（ファイル ${im.done} / ${im.chunks}）${im.errors ? ` ／ 失敗 ${im.errors}ファイル` : ''}${im.eta ? ` ／ 完了予定 ${fmt(im.eta).slice(0, 10)}ごろ` : ''}${im.last_at ? ` ／ 最後の取り込み ${fmt(im.last_at)}` : ''}</div>` : ''}
+    ${im ? `<div class="card"><b>プロラインの履歴の取り込み：${im.pending ? '進行中' : im.errors ? '失敗あり' : '完了'}</b><br>${im.finished.toLocaleString('ja-JP')} / ${im.total.toLocaleString('ja-JP')}件（ファイル ${im.done} / ${im.chunks}）${im.errors ? ` ／ 失敗 ${im.errors}ファイル` : ''}${im.eta ? ` ／ 完了予定 ${fmt(im.eta).slice(0, 10)}ごろ` : ''}${im.last_at ? ` ／ 最後の取り込み ${fmt(im.last_at)}` : ''}${im.errors && me.role === 'owner' ? '<form method="post" action="/admin/import/retry" style="margin-top:6px"><button>失敗したファイルを再実行</button></form>' : ''}</div>` : ''}
     <div class="card">合計 ${stat.total ?? 0}人 ／ ブロック ${stat.blocked ?? 0}人 ／ メンバー ${stat.members ?? 0}人 ／ 配信待ちシナリオ ${queued.n}件</div>
     <form><input name="q" value="${esc(q)}" placeholder="名前で検索"> <button>検索</button></form>
     <table><tr><th>名前</th><th>追加日</th><th>店舗</th><th>状態</th></tr>
