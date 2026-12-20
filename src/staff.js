@@ -73,5 +73,5 @@ export async function resetStaff(db, id) {
 }
 
 // スタッフにできないこと：一斉配信の本送信・取消・下書きの削除、設定の変更
-const OWNER_POST = /^\/admin\/(broadcast\/(send|control|delete)|settings|links|media)(\/|$)/;
+const OWNER_POST = /^\/admin\/(broadcast\/(send|control|delete)|settings|links|media|import)(\/|$)/;
 export const ownerOnly = (method, path, form = {}) => path.startsWith('/admin/settings') || (method === 'POST' && (OWNER_POST.test(path) || /^notify/.test(form.op || '')));
