@@ -223,7 +223,9 @@ node scripts/link-menus.mjs --read <トークンの一時ファイル> --out imp
 node scripts/fetch-followers.mjs <新しい書き出し> <トークンの一時ファイル> import-data/followers-0106
 
 # 2. 集計を確認 → SQLを作る（--until はプロラインの配信を止めた時刻）
-node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --match import-data/followers-0106/match.json --menus import-data/menus/menus.json --out import-data/cutover
+#    画面で編集したシナリオを先に書き出す（編集後の位置から再開するため。省略すると止まる）
+npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios.json
+node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --match import-data/followers-0106/match.json --scenarios import-data/scenarios.json --menus import-data/menus/menus.json --out import-data/cutover
 
 # 3. 増えた履歴だけを追加
 node scripts/import-proline.mjs <新しい書き出し> --chunks import-data/chunks-0106 --prefix 20270106 --after import-data/chunks --match import-data/followers-0106/match.json --objects <新しい補足>

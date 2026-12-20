@@ -1,5 +1,5 @@
-import { SCENARIOS as BASE, REPLIES, KEYWORDS, AUTO_REPLY, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
-import { SCENARIO_44 } from './config/scenario44.js';
+import { REPLIES, KEYWORDS, AUTO_REPLY, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
+import { SCENARIOS, loadScenarios } from './scenarios.js';
 import { DEFAULT_MENU } from './config/richmenus.js';
 import { convertEmoji } from './emoji.js';
 import { CountDb } from './countdb.js';
@@ -8,8 +8,7 @@ import { personToken } from './links.js';
 import { runRules } from './rules.js';
 import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
-export const SCENARIOS = { ...BASE, '44': SCENARIO_44 };
-export { REPLIES, KEYWORDS, STORES };
+export { SCENARIOS, REPLIES, KEYWORDS, STORES };
 
 // 無料プランは1回の処理で外部との通信が50回まで。超える前に止め、残りは次の定期実行（5分後）で送る
 const MAX_CALLS = 35;
@@ -131,17 +130,22 @@ export class Engine {
   }
 
   // ---------- シナリオ ----------
+  // 画面で編集した内容を含む一覧。1回の処理の中では使い回す
+  async scenarios() { return (this.sc ??= await loadScenarios(this.db)); }
+  // 登録したら true。停止中のシナリオは始めず false
   async enroll(userId, scenarioId, { viaNext = false } = {}) {
-    const sc = SCENARIOS[scenarioId];
+    const sc = (await this.scenarios())[scenarioId];
     if (!sc) throw new Error(`unknown scenario ${scenarioId}`);
+    if (!sc.enabled) { await this.log(userId, 'skip', `停止中のシナリオ ${scenarioId}`); return false; }
     const active = await this.db.prepare("SELECT id FROM enrollments WHERE user_id=? AND scenario=? AND status IN ('active','held')").bind(userId, scenarioId).first();
-    if (active) return; // 進行中・保留中（切替時に続きから再開する分）なら二重登録しない
+    if (active) return true; // 進行中・保留中（切替時に続きから再開する分）なら二重登録しない
     for (const s of sc.stopOnStart || []) await this.stopScenario(userId, s);
     const now = this.now();
     const at = viaNext ? now : computeAt(now, sc.start, this.tz);
     await this.db.prepare("INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) VALUES (?,?,0,?,'active',?)")
       .bind(userId, scenarioId, at, now).run();
     await this.log(userId, 'enroll', scenarioId);
+    return true;
   }
 
   async stopScenario(userId, scenarioId) {
@@ -151,9 +155,12 @@ export class Engine {
   // 送信予定の時刻が来たものを処理。30秒以内の短い待ちはその場で続けて処理する。
   async processDue({ maxRounds = 20, maxQueries = MAX_QUERIES } = {}) {
     let sent = 0;
+    // 停止中のシナリオの人は、その位置のまま待つ
+    const off = JSON.stringify(Object.entries(await this.scenarios()).filter(([, s]) => !s.enabled).map(([id]) => id));
+    const waiting = "status='active' AND scenario NOT IN (SELECT value FROM json_each(?))";
     for (let round = 0; round < maxRounds; round++) {
       const now = this.now();
-      const due = await this.db.prepare("SELECT * FROM enrollments WHERE status='active' AND next_at<=? ORDER BY next_at LIMIT 100").bind(now).all();
+      const due = await this.db.prepare(`SELECT * FROM enrollments WHERE ${waiting} AND next_at<=? ORDER BY next_at LIMIT 100`).bind(off, now).all();
       const users = new Map();
       if (due.results.length) for (const u of (await this.db.prepare('SELECT * FROM users WHERE user_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(due.results.map((e) => e.user_id))).all()).results) users.set(u.user_id, u);
       for (const e of due.results) {
@@ -161,7 +168,7 @@ export class Engine {
         await this.runStep(e, users.get(e.user_id)); sent++;
       }
       if (this.db.count >= maxQueries) return sent;
-      const soon = await this.db.prepare("SELECT MIN(next_at) AS t FROM enrollments WHERE status='active'").first();
+      const soon = await this.db.prepare(`SELECT MIN(next_at) AS t FROM enrollments WHERE ${waiting}`).bind(off).first();
       const gap = soon?.t != null ? soon.t - this.now() : Infinity;
       if (due.results.length === 0 && !(gap > 0 && gap <= 30 * SEC)) break;
       if (gap > 0 && gap <= 30 * SEC && this.env.__sleep !== false) await new Promise((r) => setTimeout(r, gap));
@@ -170,7 +177,7 @@ export class Engine {
   }
 
   async runStep(e, user) {
-    const sc = SCENARIOS[e.scenario];
+    const sc = (await this.scenarios())[e.scenario];
     if (!sc || !user || user.blocked) {
       await this.db.prepare("UPDATE enrollments SET status='cancelled' WHERE id=?").bind(e.id).run();
       return;
@@ -189,7 +196,7 @@ export class Engine {
     if (e.step === 0 && sc.issueCoupon) await this.issueCoupon(e.user_id, sc.issueCoupon);
     try {
       const msgs = await this.render(user, step.messages || []);
-      if (msgs.length) await this.line.push(e.user_id, msgs);
+      if (msgs.length) await this.line.push(e.user_id, msgs, undefined, { silent: !!step.silent });
       await this.record([e.user_id], msgs, 'scenario', [this.logStatement(e.user_id, 'sent', `${e.scenario}#${e.step + 1}`)]);
     } catch (err) {
       await this.log(e.user_id, 'error', `${e.scenario}#${e.step + 1}: ${err.message}`);
