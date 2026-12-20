@@ -9,6 +9,7 @@ import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
 import { sendScheduled } from './extras.js';
 import { openLink } from './links.js';
+import { inflowCallback, openInflow } from './inflow.js';
 
 const S3_BASE = 'https://autolinejp.s3.amazonaws.com/u6iW0tc8ZM/';
 
@@ -48,6 +49,11 @@ export default {
       const kw = Object.keys(KEYWORDS).find((k) => k.includes(STORES[j[1]].tag) && k.startsWith('メンバー登録申込'));
       return Response.redirect(`https://line.me/R/oaMessage/${encodeURIComponent(env.LINE_OA_ID)}/?${encodeURIComponent(kw)}`, 302);
     }
+
+    // 流入リンク：LINEログインで本人を確かめてからタグを付ける
+    if (p === '/f/callback') return inflowCallback(req, env, engine);
+    const f = p.match(/^\/f\/(\w{8})$/);
+    if (f) return openInflow(req, env, engine, f[1]);
 
     // クリック計測用の短いURL
     const l = p.match(/^\/l\/(\w{8})(?:\/([\w-]{1,40}))?$/);

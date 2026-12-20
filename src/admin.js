@@ -13,6 +13,7 @@ import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
 import { changeRules, rulesPage } from './rules.js';
+import { addInflow, inflowSection } from './inflow.js';
 import { REPLIES } from './config/content.js';
 import { describe, flexButtons, inbox, markRead, serveContent, stickerId, thread, unreadCount } from './messages.js';
 
@@ -231,7 +232,14 @@ export async function handleAdmin(req, env, engine, line) {
     return html('シナリオ', await scenariosPage(engine, url, me, error), error ? 400 : 200);
   }
   // ---- リンク・集計・設定 ----
-  if (p === '/admin/links') { const flash = req.method === 'POST' ? await createLink(db, form, engine.now()) : ''; return html('リンク', await linksPage(db, env, url, me, flash)); }
+  if (p === '/admin/links') {
+    const scenarios = await engine.scenarios();
+    let flash = '';
+    if (req.method === 'POST' && form.op === 'inflow') {
+      try { await addInflow(db, form, scenarios, engine.now()); flash = '流入リンクを作りました。'; } catch (e) { if (!(e instanceof InputError)) throw e; flash = e.message; }
+    } else if (req.method === 'POST') flash = await createLink(db, form, engine.now());
+    return html('リンク', `${await linksPage(db, env, url, me, flash)}${url.searchParams.get('id') ? '' : await inflowSection(db, env, me, scenarios)}`);
+  }
   if (p === '/admin/rules') {
     const scenarios = await engine.scenarios();
     const flash = req.method === 'POST' ? await changeRules(db, form, scenarios, engine.now()) : '';

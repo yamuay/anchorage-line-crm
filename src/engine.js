@@ -6,6 +6,7 @@ import { CountDb } from './countdb.js';
 import { findKeyword, keywordRules } from './extras.js';
 import { personToken } from './links.js';
 import { runRules } from './rules.js';
+import { applyInflow } from './inflow.js';
 import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
@@ -278,6 +279,8 @@ export class Engine {
         await this.setMenu(userId, DEFAULT_MENU);
         await this.applyActions(userId, { start: ON_FOLLOW.start });
       }
+      // 流入リンク（LINEログイン）を先に通っていた人に、そのリンクのタグ・シナリオを付ける
+      try { await applyInflow(this, userId); } catch (e) { await this.log(userId, 'error', `流入リンク: ${e.message}`); }
       return;
     }
     if (ev.type === 'unfollow') {
