@@ -35,8 +35,11 @@ export async function inflowCallback(req, env, engine, fetcher = fetch) {
   const link = /^\w{8}$/.test(code || '') ? await engine.db.prepare("SELECT * FROM links WHERE code=? AND kind='inflow'").bind(code).first() : null;
   const done = (to) => redirect(to, { 'set-cookie': `${COOKIE}=; Path=/f/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
   if (!link) return new Response('リンクが見つかりません', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-  // ログインを断った・別の画面から来た（なりすまし防止の印が合わない）ときは、記録せずに行き先へ
-  if (!nonce || nonce !== cookieOf(req) || !url.searchParams.get('code') || !loginReady(env)) return done(destination(env, link));
+  // ログインを断った・別の画面から来た（なりすまし防止の印が合わない）ときは、理由だけ残して行き先へ
+  const cookie = cookieOf(req);
+  const reason = !loginReady(env) ? 'ログインの設定がない' : !url.searchParams.get('code') ? `ログインが完了しなかった（${(url.searchParams.get('error') || '理由なし').replace(/[^\w ]/g, '').slice(0, 40)}）`
+    : !cookie ? '印のCookieがない（開いた画面と違うブラウザに戻った可能性）' : !nonce || nonce !== cookie ? '印が合わない（古い画面から戻った可能性）' : '';
+  if (reason) { await engine.log(null, 'inflow_skip', `${code}: ${reason}`); return done(destination(env, link)); }
   try {
     const tok = await fetcher(TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: callback(env, url), client_id: env.LINE_LOGIN_CHANNEL_ID, client_secret: env.LINE_LOGIN_CHANNEL_SECRET }) });
     if (!tok.ok) throw new Error(`token ${tok.status}`);

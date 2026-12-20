@@ -80,3 +80,19 @@ test('管理画面で流入リンクを作れる', async () => {
   assert.match(html, /Instagram大橋[\s\S]*https:\/\/step\.example\/f\/\w{8}/);
   assert.match(html, /Meta広告（博多）/);
 });
+
+test('本人確認できずに戻ったときは、理由を記録する（値は残さない）', async () => {
+  const s = setup();
+  const { loc, nonce } = await start(s);
+  const state = loc.searchParams.get('state');
+  const go = (q, cookie = '') => inflowCallback(new Request(`https://step.example/f/callback?${q}`, { headers: { cookie } }), s.env, s.engine, fakeLogin());
+  const res = await go(`code=secretcode&state=${state}`);
+  assert.equal(res.headers.get('location'), 'https://line.me/R/ti/p/%40test');
+  await go(`code=secretcode&state=${state}`, 'step_inflow=other');
+  await go(`error=access_denied&state=${state}`, `step_inflow=${nonce}`);
+  const d = (await s.env.DB.prepare("SELECT detail FROM events WHERE kind='inflow_skip' ORDER BY id").all()).results.map((r) => r.detail);
+  assert.equal(d.length, 3);
+  assert.match(d[0], /Cookieがない/); assert.match(d[1], /印が合わない/); assert.match(d[2], /access_denied/);
+  assert.ok(!d.join().includes('secretcode') && !d.join().includes(nonce));
+  assert.deepEqual(await tags(s), []);
+});
