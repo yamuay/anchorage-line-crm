@@ -55,7 +55,8 @@ test('友だち追加が先・ログインが後：その場でタグが付く',
 test('印が合わないときは記録しない。最初に通ったリンクだけ残す', async () => {
   const s = setup();
   const a = await start(s);
-  await back(s, a.loc.searchParams.get('state'), 'wrong');
+  const st = a.loc.searchParams.get('state');
+  await back(s, st.replace(/\.[0-9a-f]+$/, '.000000000000000000000000'), '');
   assert.equal((await s.env.DB.prepare('SELECT COUNT(*) AS n FROM inflows').first()).n, 0);
   await back(s, a.loc.searchParams.get('state'), a.nonce);
   const b = await start(s, 'gglhkt01');
@@ -79,4 +80,29 @@ test('管理画面で流入リンクを作れる', async () => {
   assert.match(html, /流入リンクを作りました/);
   assert.match(html, /Instagram大橋[\s\S]*https:\/\/step\.example\/f\/\w{8}/);
   assert.match(html, /Meta広告（博多）/);
+});
+
+test('戻り先が別のブラウザ（Cookieなし）でも、署名した印で本人確認できる', async () => {
+  const s = setup();
+  const { loc } = await start(s);
+  const res = await inflowCallback(new Request(`https://step.example/f/callback?code=c&state=${loc.searchParams.get('state')}`), s.env, s.engine, fakeLogin());
+  assert.equal(res.headers.get('location'), 'https://line.me/R/ti/p/%40test');
+  assert.equal((await s.env.DB.prepare('SELECT COUNT(*) AS n FROM inflows').first()).n, 1);
+});
+
+test('本人確認できずに戻ったときは、理由を記録する（値は残さない）', async () => {
+  const s = setup();
+  const { loc } = await start(s);
+  const state = loc.searchParams.get('state');
+  const go = (q) => inflowCallback(new Request(`https://step.example/f/callback?${q}`), s.env, s.engine, fakeLogin());
+  const forged = state.replace(/\.[0-9a-f]+$/, '.000000000000000000000000');
+  await go(`code=secretcode&state=${forged}`);
+  await go(`error=access_denied&state=${state}`);
+  const late = new Engine(s.env, s.engine.line, () => Date.UTC(2026, 11, 20, 4));
+  await inflowCallback(new Request(`https://step.example/f/callback?code=secretcode&state=${state}`), s.env, late, fakeLogin());
+  const d = (await s.env.DB.prepare("SELECT detail FROM events WHERE kind='inflow_skip' ORDER BY id").all()).results.map((r) => r.detail);
+  assert.equal(d.length, 3);
+  assert.match(d[0], /印が合わない/); assert.match(d[1], /access_denied/); assert.match(d[2], /期限切れ/);
+  assert.ok(!d.join().includes('secretcode'));
+  assert.deepEqual(await tags(s), []);
 });
