@@ -5,6 +5,7 @@ import { convertEmoji } from './emoji.js';
 import { CountDb } from './countdb.js';
 import { findKeyword, keywordRules } from './extras.js';
 import { personToken } from './links.js';
+import { runRules } from './rules.js';
 import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
@@ -98,8 +99,10 @@ export class Engine {
   }
 
   // ---------- アクション（タグ・店舗・メニュー・シナリオ） ----------
-  async applyActions(userId, a = {}) {
-    await this.db.batch([
+  // depth は IF-THENルールから呼ばれた深さ（ルールの輪を止めるため）
+  async applyActions(userId, a = {}, depth = 0) {
+    const added = a.tagsAdd || [];
+    const res = await this.db.batch([
       ...(a.tagsAdd || []).map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
       ...(a.tagsRemove || []).map((tag) => this.db.prepare('DELETE FROM user_tags WHERE user_id=? AND tag=?').bind(userId, tag)),
     ]);
@@ -111,6 +114,8 @@ export class Engine {
     for (const s of a.stop || []) await this.stopScenario(userId, s);
     for (const s of a.start || []) await this.enroll(userId, s);
     for (const s of a.startOthers || []) await this.enroll(userId, s);
+    // 新しく付いたタグだけ、IF-THENルールのきっかけにする
+    for (let i = 0; i < added.length; i++) if (res?.[i]?.meta?.changes) await runRules(this, userId, 'tag', added[i], depth);
   }
 
   async menuId(key) {
@@ -311,10 +316,13 @@ export class Engine {
       const key = data.get('r');
       await this.log(userId, 'postback', ev.postback?.data || '');
       const r = key && REPLIES[key];
-      if (!r) return;
-      const u = await this.getUser(userId);
-      await reply(await this.render(u, r.messages || []));
-      await this.applyActions(userId, r);
+      if (r) {
+        const u = await this.getUser(userId);
+        await reply(await this.render(u, r.messages || []));
+        await this.applyActions(userId, r);
+      }
+      // 組み込みの応答のあとに、IF-THENルールを動かす
+      if (key) await runRules(this, userId, 'postback', key);
       return;
     }
     if (ev.type === 'message' && ev.message) {

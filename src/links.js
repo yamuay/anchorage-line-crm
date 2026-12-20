@@ -1,5 +1,6 @@
 // クリック計測用の短いURL（/l/コード、/l/コード/本人の印）
 import { InputError } from './broadcast.js';
+import { runRules } from './rules.js';
 
 const CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const newCode = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => CHARS[b % 31]).join('');
@@ -55,7 +56,9 @@ async function recordClick(engine, link, token) {
   const first = await db.prepare('INSERT OR IGNORE INTO link_clicks (link_id,user_id,n,at) VALUES (?,?,0,?)').bind(link.id, user.user_id, now).run();
   await db.batch([count, db.prepare('UPDATE link_clicks SET n=n+1 WHERE link_id=? AND user_id=?').bind(link.id, user.user_id)]);
   // タグとシナリオは、その人の最初のクリックのときだけ
-  if (first.meta?.changes && !user.blocked && (link.tag || link.scenario)) await engine.applyActions(user.user_id, { tagsAdd: link.tag ? [link.tag] : [], start: link.scenario ? [link.scenario] : [] });
+  if (!first.meta?.changes || user.blocked) return;
+  if (link.tag || link.scenario) await engine.applyActions(user.user_id, { tagsAdd: link.tag ? [link.tag] : [], start: link.scenario ? [link.scenario] : [] });
+  await runRules(engine, user.user_id, 'link', link.code);
 }
 
 export async function addLink(db, { label, url }, now) {

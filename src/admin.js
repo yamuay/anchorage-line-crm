@@ -12,10 +12,12 @@ import { authenticate, ownerOnly } from './staff.js';
 import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
+import { changeRules, rulesPage } from './rules.js';
+import { REPLIES } from './config/content.js';
 import { describe, flexButtons, inbox, markRead, serveContent, stickerId, thread, unreadCount } from './messages.js';
 
 export const APP = 'アンカレ・ステップ';
-const render = (me, unread, title, body, status = 200) => new Response(page(`${title}｜${APP}`, `<p class="brand">${APP}</p><nav><a href="/admin">友だち</a><a href="/admin/chat">トーク${unread ? ` <span class="unread">${unread}</span>` : ''}</a><a href="/admin/broadcast">一斉配信</a><a href="/admin/scenarios">シナリオ</a><a href="/admin/links">リンク</a><a href="/admin/stats">集計</a><a href="/admin/qr">入会QR</a><a href="/admin/media">画像・動画</a>${me.role === 'owner' ? '<a href="/admin/settings">設定</a>' : ''}</nav>${body}${VIEWER}`),
+const render = (me, unread, title, body, status = 200) => new Response(page(`${title}｜${APP}`, `<p class="brand">${APP}</p><nav><a href="/admin">友だち</a><a href="/admin/chat">トーク${unread ? ` <span class="unread">${unread}</span>` : ''}</a><a href="/admin/broadcast">一斉配信</a><a href="/admin/scenarios">シナリオ</a><a href="/admin/links">リンク</a><a href="/admin/rules">ルール</a><a href="/admin/stats">集計</a><a href="/admin/qr">入会QR</a><a href="/admin/media">画像・動画</a>${me.role === 'owner' ? '<a href="/admin/settings">設定</a>' : ''}</nav>${body}${VIEWER}`),
   { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 const SOURCE = { chat: '', scenario: '自動配信', reply: '自動応答', broadcast: '一斉配信', proline: 'プロライン' };
 const PER_PAGE = 50;
@@ -230,6 +232,11 @@ export async function handleAdmin(req, env, engine, line) {
   }
   // ---- リンク・集計・設定 ----
   if (p === '/admin/links') { const flash = req.method === 'POST' ? await createLink(db, form, engine.now()) : ''; return html('リンク', await linksPage(db, env, url, me, flash)); }
+  if (p === '/admin/rules') {
+    const scenarios = await engine.scenarios();
+    const flash = req.method === 'POST' ? await changeRules(db, form, scenarios, engine.now()) : '';
+    return html('IF-THENルール', await rulesPage(db, me, { replies: Object.keys(REPLIES), scenarios, flash }));
+  }
   if (p === '/admin/stats') return html('集計', await statsPage(db, engine.now(), await quota(line)));
   if (p === '/admin/settings') {
     const res = await html('設定', await settingsPage(engine, req.method === 'POST' ? await changeSettings(engine, form) : {}, { q: url.searchParams.get('staff_q') || '', pick: url.searchParams.get('pick') || '' }));
