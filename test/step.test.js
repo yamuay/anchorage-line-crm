@@ -162,3 +162,18 @@ test('スタッフを友だちから探して追加する。名前とIDは自動
   s.calls.length = 0; await page('/admin/settings', { op: 'staff_send', id: 1 }); assert.deepEqual(s.calls.map((c) => c.to[0]), ['U2']); assert.match(s.calls[0].m[0].text, /staff01/); assert.ok(!s.calls[0].m[0].text.includes(pass));
   assert.match(await page('/admin/settings', { op: 'staff_send', id: 2 }), /つながっていない/); assert.equal(s.calls.length, 1);
 });
+
+test('ログインを10回まちがえた接続元は15分ログインできない。ほかの接続元と正しい人は入れる（STEP-003）', async () => {
+  const s = setup(1);
+  const go = (auth, ip = '203.0.113.1') => handleAdmin(new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa(auth)}`, 'cf-connecting-ip': ip } }), s.env, s.fresh(), s.line);
+  const plain = () => handleAdmin(new Request('https://crm.example/admin', { headers: { 'cf-connecting-ip': '203.0.113.1' } }), s.env, s.fresh(), s.line);
+  assert.equal((await plain()).status, 401); // 認証なしの最初の問い合わせは数えない
+  for (let i = 0; i < 10; i++) assert.equal((await go('a:wrong' + i)).status, 401);
+  const locked = await go('a:o:w');
+  assert.equal(locked.status, 429); assert.equal(locked.headers.get('retry-after'), '900'); // 正しいパスワードでも、この間は入れない
+  assert.equal((await go('a:o:w', '198.51.100.7')).status, 200); // 別の接続元は入れる
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.1'")[0].count, 10);
+  s.now += 15 * 60e3; // 15分たつと、また入れる
+  assert.equal((await go('a:o:w')).status, 200);
+  assert.equal((await go('a:wrong')).status, 401); assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.1'")[0].count, 1); // 数え直し
+});

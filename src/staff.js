@@ -17,6 +17,31 @@ export async function authenticate(req, env, db) {
   return s && same(await sha(`${s.salt}:${pass}`), s.hash) ? { role: s.role === 'owner' ? 'owner' : 'staff', name: s.name } : null;
 }
 
+// パスワードの総当たりを止める（STEP-003）。同じ接続元から15分に10回まちがえたら、その回の始まりから15分ログインできない。
+// 失敗したときだけ D1 に書く（無料枠を使い切らない）。成功しても記録は消さない（正しいパスワードを混ぜて数え直させない）
+export const LOGIN_LIMIT = { max: 10, windowMs: 15 * 60e3 };
+const FAIL_TABLE = 'CREATE TABLE IF NOT EXISTS login_failures (ip TEXT PRIMARY KEY, count INTEGER NOT NULL, first_at INTEGER NOT NULL)';
+let tableReady = false;
+const clientIp = (req) => req.headers.get('cf-connecting-ip') || 'unknown';
+async function failures(db, ip, now) {
+  if (!tableReady) { await db.prepare(FAIL_TABLE).run(); tableReady = true; }
+  const r = await db.prepare('SELECT count, first_at FROM login_failures WHERE ip=?').bind(ip).first();
+  return r && now - r.first_at < LOGIN_LIMIT.windowMs ? r : null;
+}
+// 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない
+export async function login(req, env, db, now) {
+  const hasAuth = (req.headers.get('authorization') || '').startsWith('Basic ');
+  if (!hasAuth) return { me: null }; // ブラウザが最初に聞きに来るときは、まだ数えない
+  const ip = clientIp(req);
+  const f = await failures(db, ip, now);
+  if (f && f.count >= LOGIN_LIMIT.max) return { locked: f.first_at + LOGIN_LIMIT.windowMs - now };
+  const me = await authenticate(req, env, db);
+  if (me) return { me };
+  if (f) await db.prepare('UPDATE login_failures SET count=count+1 WHERE ip=?').bind(ip).run();
+  else await db.prepare('INSERT INTO login_failures (ip,count,first_at) VALUES (?,1,?) ON CONFLICT(ip) DO UPDATE SET count=1, first_at=excluded.first_at').bind(ip, now).run();
+  return { me: null };
+}
+
 // パスワードは本人に選ばせず、推測できない長さ（約119ビット）で作る。だから1回のハッシュで足り、無料プランの処理時間にも収まる
 const CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const newPassword = () => { let s = ''; while (s.length < 24) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 248 && s.length < 24) s += CHARS[b % 31]; return s; };

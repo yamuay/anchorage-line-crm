@@ -5,7 +5,7 @@ import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
 import { InputError, control, countTarget, createBroadcast, progress, runBroadcast, saveDraft, sendTest, upload } from './broadcast.js';
 import { broadcastPage } from './broadcast-page.js';
-import { authenticate, ownerOnly } from './staff.js';
+import { login, ownerOnly } from './staff.js';
 import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
@@ -34,7 +34,9 @@ export async function handleAdmin(req, env, engine, line) {
   const url = new URL(req.url);
   const p = url.pathname;
   const db = engine.db;
-  const me = await authenticate(req, env, db);
+  const auth = await login(req, env, db, engine.now());
+  if (auth.locked) return new Response(`ログインの失敗が続いたため、${Math.ceil(auth.locked / 60e3)}分ほどログインできません。`, { status: 429, headers: { 'retry-after': String(Math.ceil(auth.locked / 1000)), 'content-type': 'text/plain; charset=utf-8' } });
+  const me = auth.me;
   // realm は半角しか使えない
   if (!me) return new Response('認証が必要です', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="ANCHORAGE STEP", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' } });
   // 他のサイトからの送信操作を受け付けない
