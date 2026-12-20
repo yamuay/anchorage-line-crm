@@ -1,12 +1,12 @@
-// 一斉配信の画面で、ブラウザ側で動く部分。バッククォートと ${ } は使わない
-export const CLIENT = String.raw`
+// 一斉配信とシナリオ編集で共通の、ブラウザ側で動く部分。バッククォートと ${ } は使わない
+// 使う側で、const API（保存先）と function changed()（内容が変わったとき）を用意する
+export const SHARED = String.raw`
 const C = JSON.parse(document.getElementById('cfg').textContent);
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, kids) => { const e = Object.assign(document.createElement(tag), props || {}); (kids || []).forEach((k) => e.append(k)); return e; };
-let bubbles = C.bubbles, draftId = C.draftId, dirty = false, busy = 0, tested = '';
-const nonce = crypto.randomUUID();
+let busy = 0;
 const post = async (path, body) => {
-  const r = await fetch('/admin/broadcast/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ error: '通信に失敗しました（' + r.status + '）' }));
   if (!r.ok) throw new Error(j.error || '失敗しました（' + r.status + '）');
   return j;
@@ -14,21 +14,10 @@ const post = async (path, body) => {
 const say = (text, bad) => { const m = $('msg'); m.textContent = text; m.className = bad ? 'err' : 'flash'; m.hidden = !text; };
 const emoji = (s) => s.replace(/\(([^()\n]{1,30})\)/g, (a, n) => Object.hasOwn(C.map, n) ? C.map[n] : a);
 const sample = (s) => emoji(s.replaceAll('[[name]]', '山田 花子さん').replaceAll('[[store]]', 'アンカレッジ大橋').replace(/\[\[coupon:(trial|join)\]\]/g, location.origin + '/c/xxxxxxxx'));
-function changed() { dirty = true; preview(); }
 function thumb(b) {
   const a = el('a', { className: 'thumb' + (b.type === 'video' ? ' video' : ''), href: b.url, target: '_blank', rel: 'noreferrer' });
   a.append(el('img', { loading: 'lazy', alt: b.type === 'video' ? '動画' : '画像', src: b.type === 'video' ? b.preview || '/media/video-preview.jpg' : b.preview || b.url }));
   return a;
-}
-function preview() {
-  const box = $('preview'); box.textContent = '';
-  bubbles.forEach((b) => {
-    let x;
-    if (b.type === 'text') x = el('div', { className: 'bubble', textContent: sample(b.text) || '（本文）' });
-    else if (!b.url) x = el('div', { className: 'ph', textContent: b.type === 'image' ? '画像' : '動画' });
-    else x = thumb(b);
-    box.append(el('div', { className: 'msg in' }, [x]));
-  });
 }
 function insert(area, text) {
   const s = area.selectionStart, e = area.selectionEnd;
@@ -37,38 +26,29 @@ function insert(area, text) {
   area.dispatchEvent(new Event('input'));
 }
 const btn = (label, fn, props) => el('button', Object.assign({ type: 'button', textContent: label, onclick: fn }, props || {}));
-function draw() {
-  const box = $('bubbles'); box.textContent = '';
-  bubbles.forEach((b, i) => {
-    const move = (d) => { bubbles.splice(i + d, 0, bubbles.splice(i, 1)[0]); changed(); draw(); };
-    const head = el('header', {}, [el('b', { textContent: (i + 1) + '. ' + { text: 'テキスト', image: '画像', video: '動画' }[b.type] }),
-      btn('↑', () => move(-1), { disabled: !i, title: '上へ' }), btn('↓', () => move(1), { disabled: i === bubbles.length - 1, title: '下へ' }),
-      btn('削除', () => { if (!(b.text || b.url) || confirm('この吹き出しを削除しますか？')) { bubbles.splice(i, 1); changed(); draw(); } })]);
-    const card = el('div', { className: 'bb' }, [head]);
-    if (b.type === 'text') {
-      const count = el('span', { className: 'small' });
-      const area = el('textarea', { value: b.text, maxLength: C.maxText, placeholder: '本文を入力' });
-      const n = () => { count.textContent = area.value.length + ' / ' + C.maxText + '文字'; };
-      area.oninput = () => { b.text = area.value; n(); changed(); }; n();
-      const emo = el('div', { className: 'emo', hidden: true }, C.emoji.map((x) => btn(x, () => insert(area, x))));
-      card.append(el('div', { className: 'tools' }, Object.entries(C.fields).map(([k, l]) => btn('＋' + l, () => insert(area, k))).concat(btn('😊 絵文字', () => { emo.hidden = !emo.hidden; }))), emo, area, count);
-    } else {
-      const image = b.type === 'image', state = el('span', { className: 'small' });
-      const cover = el('div', { className: 'cover' });
-      const show = () => { cover.textContent = ''; if (b.url) cover.append(thumb(b)); }; show();
-      const url = el('input', { type: 'url', value: b.url || '', placeholder: 'または https:// で始まるURL' });
-      url.onchange = () => { b.url = url.value.trim(); delete b.preview; changed(); show(); };
-      const pick = (accept, fn) => { const f = el('input', { type: 'file', accept }); f.onchange = async () => {
-        if (!f.files[0]) return; busy++; say('');
-        try { await fn(f.files[0], (t) => { state.textContent = t; }); state.textContent = 'アップロードしました'; url.value = b.url || ''; changed(); show(); }
-        catch (e) { state.textContent = ''; say(e.message, true); } finally { busy--; f.value = ''; } }; return f; };
-      card.append(el('p', {}, [el('label', {}, [(image ? '画像を選ぶ（JPEG・PNG、10MBまで） ' : '動画を選ぶ（MP4、200MBまで） '), pick(image ? 'image/jpeg,image/png' : 'video/mp4', (f, s) => image ? upImage(b, f, s) : upVideo(b, f, s))])]), state, cover, url);
-      if (!image) card.append(el('p', {}, [el('label', {}, ['表紙の画像を変える（任意） ', pick('image/jpeg,image/png', async (f) => { b.preview = await small(await bitmap(f)); })])]),
-        el('p', { className: 'small', textContent: '表紙は、動画の最初の場面から自動で作ります。作れないときは標準の画像になります。' }));
-    }
-    box.append(card);
-  });
-  document.querySelectorAll('[data-add]').forEach((x) => { x.disabled = bubbles.length >= C.max; });
+// 吹き出し1つ分の入力欄
+function editor(card, b) {
+  if (b.type === 'text') {
+    const count = el('span', { className: 'small' });
+    const area = el('textarea', { value: b.text, maxLength: C.maxText, placeholder: '本文を入力' });
+    const n = () => { count.textContent = area.value.length + ' / ' + C.maxText + '文字'; };
+    area.oninput = () => { b.text = area.value; n(); changed(); }; n();
+    const emo = el('div', { className: 'emo', hidden: true });
+    card.append(el('div', { className: 'tools' }, Object.entries(C.fields).map(([k, l]) => btn('＋' + l, () => insert(area, k))).concat(btn('😊 絵文字', () => { if (!emo.firstChild) emo.append(...C.emoji.map((x) => btn(x, () => insert(area, x)))); emo.hidden = !emo.hidden; }))), emo, area, count);
+  } else {
+    const image = b.type === 'image', state = el('span', { className: 'small' });
+    const cover = el('div', { className: 'cover' });
+    const show = () => { cover.textContent = ''; if (b.url) cover.append(thumb(b)); }; show();
+    const url = el('input', { type: 'url', value: b.url || '', placeholder: 'または https:// で始まるURL' });
+    url.onchange = () => { b.url = url.value.trim(); delete b.preview; changed(); show(); };
+    const pick = (accept, fn) => { const f = el('input', { type: 'file', accept }); f.onchange = async () => {
+      if (!f.files[0]) return; busy++; say('');
+      try { await fn(f.files[0], (t) => { state.textContent = t; }); state.textContent = 'アップロードしました'; url.value = b.url || ''; changed(); show(); }
+      catch (e) { state.textContent = ''; say(e.message, true); } finally { busy--; f.value = ''; } }; return f; };
+    card.append(el('p', {}, [el('label', {}, [(image ? '画像を選ぶ（JPEG・PNG、10MBまで） ' : '動画を選ぶ（MP4、200MBまで） '), pick(image ? 'image/jpeg,image/png' : 'video/mp4', (f, s) => image ? upImage(b, f, s) : upVideo(b, f, s))])]), state, cover, url);
+    if (!image) card.append(el('p', {}, [el('label', {}, ['表紙の画像を変える（任意） ', pick('image/jpeg,image/png', async (f) => { b.preview = await small(await bitmap(f)); })])]),
+      el('p', { className: 'small', textContent: '表紙は、動画の最初の場面から自動で作ります。作れないときは標準の画像になります。' }));
+  }
 }
 // ---- アップロード ----
 async function send(query, body) {
@@ -118,6 +98,37 @@ async function upVideo(b, f, state) {
   const { url } = await send({ step: 'done', key, id }, JSON.stringify({ parts }));
   b.url = url; delete b.preview; state('表紙を作成中…');
   try { b.preview = await cover(f); } catch (e) { /* 標準の表紙を使う */ }
+}
+`;
+
+// 一斉配信の画面で、ブラウザ側で動く部分。バッククォートと ${ } は使わない
+export const CLIENT = SHARED + String.raw`
+const API = '/admin/broadcast/';
+let bubbles = C.bubbles, draftId = C.draftId, dirty = false, tested = '';
+const nonce = crypto.randomUUID();
+function changed() { dirty = true; preview(); }
+function preview() {
+  const box = $('preview'); box.textContent = '';
+  bubbles.forEach((b) => {
+    let x;
+    if (b.type === 'text') x = el('div', { className: 'bubble', textContent: sample(b.text) || '（本文）' });
+    else if (!b.url) x = el('div', { className: 'ph', textContent: b.type === 'image' ? '画像' : '動画' });
+    else x = thumb(b);
+    box.append(el('div', { className: 'msg in' }, [x]));
+  });
+}
+function draw() {
+  const box = $('bubbles'); box.textContent = '';
+  bubbles.forEach((b, i) => {
+    const move = (d) => { bubbles.splice(i + d, 0, bubbles.splice(i, 1)[0]); changed(); draw(); };
+    const head = el('header', {}, [el('b', { textContent: (i + 1) + '. ' + { text: 'テキスト', image: '画像', video: '動画' }[b.type] }),
+      btn('↑', () => move(-1), { disabled: !i, title: '上へ' }), btn('↓', () => move(1), { disabled: i === bubbles.length - 1, title: '下へ' }),
+      btn('削除', () => { if (!(b.text || b.url) || confirm('この吹き出しを削除しますか？')) { bubbles.splice(i, 1); changed(); draw(); } })]);
+    const card = el('div', { className: 'bb' }, [head]);
+    editor(card, b);
+    box.append(card);
+  });
+  document.querySelectorAll('[data-add]').forEach((x) => { x.disabled = bubbles.length >= C.max; });
 }
 // ---- 操作 ----
 document.querySelectorAll('[data-add]').forEach((x) => { x.onclick = () => { bubbles.push(x.dataset.add === 'text' ? { type: 'text', text: '' } : { type: x.dataset.add, url: '' }); changed(); draw(); }; });
