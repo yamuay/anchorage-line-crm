@@ -3,6 +3,15 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## STEP-003 A8 の軽い指摘（P2）を直す・A8/A7 の記録 — Claude 2026-12-21
+
+> PR 24（STEP-003、`8092c86`）は Codex A8 が PASS（P2 3 件）、PR 25（OPS-002、`594e818`）は Codex A7 が PASS（指摘なし）。どちらも CI 成功のうえで、Claude が先頭の SHA を指定してマージした（マージコミット `3986eb3`・`182d1f4`）。A8 の P2 3 件を、手順書の「P2 はマージを止めない。別の PR にする」に沿って、この PR で直す。ブランチ `step-003-a8-docs`。
+
+- **変更ファイル**: `docs/cutover-guide.md`（429 の文を実際のものに、総当たりの間の待ち時間は目安、503・Retry-After: 60）、`review_feedback/STEP-003_A7_summary.md`（ラベル）、`review_feedback/STEP-003_A8_summary.md`、`review_feedback/OPS-002_A7_summary.md`、`progress.md`
+- **確かめたこと**: 文言は `src/admin.js` の 429・503 の応答と、ログイン制限のコード（総当たりの間は `{ locked: windowMs }`）を読んで合わせた
+- **NOT RUN**: Codex のレビュー（STEP-003-A9）。`npm test` は文書だけの変更なので CI に任せる
+- **人が確かめる項目**: (1) `main` のルールセット (2) PR 15 の本番への反映（migration 0011 を先に本番 D1 へ）は持ち主の確認待ち
+
 ## OPS-002 A5 の軽い指摘（P2）を直す — Claude 2026-12-21
 
 > PR 22 は `f5a92bc` で Codex A5 が PASS。Ryota 2026-12-21 決定カードで「マージしてよい」を選択し、Claude が PR 1（`fc70162`、マージ `613e7f3`）と PR 22（`f5a92bc`、マージ `e5740d6`）をマージした。A5 の P2 2 件は、手順書の「P2 はマージを止めない。別の PR にする」に沿って、この PR で直す。ブランチ `ops-002-a5-p2`。
