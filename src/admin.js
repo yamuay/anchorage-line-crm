@@ -1,18 +1,24 @@
 import { VIEWER, esc, page, thumb } from './html.js';
-import { SCENARIOS, STORES } from './engine.js';
+import { STORES } from './engine.js';
+import { COUPONS } from './config/content.js';
 import { RICH_MENUS } from './config/richmenus.js';
 import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
 import { InputError, control, countTarget, createBroadcast, progress, runBroadcast, saveDraft, sendTest, upload } from './broadcast.js';
 import { broadcastPage } from './broadcast-page.js';
+import { changeScenario, saveScenario, testStep } from './scenario-edit.js';
+import { scenariosPage } from './scenario-page.js';
 import { login, ownerOnly } from './staff.js';
 import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
+import { changeRules, rulesPage } from './rules.js';
+import { addInflow, inflowSection } from './inflow.js';
+import { REPLIES } from './config/content.js';
 import { describe, flexButtons, inbox, markRead, serveContent, stickerId, thread, unreadCount } from './messages.js';
 
 export const APP = 'アンカレ・ステップ';
-const render = (me, unread, title, body, status = 200) => new Response(page(`${title}｜${APP}`, `<p class="brand">${APP}</p><nav><a href="/admin">友だち</a><a href="/admin/chat">トーク${unread ? ` <span class="unread">${unread}</span>` : ''}</a><a href="/admin/broadcast">一斉配信</a><a href="/admin/links">リンク</a><a href="/admin/stats">集計</a><a href="/admin/qr">入会QR</a><a href="/admin/media">画像・動画</a>${me.role === 'owner' ? '<a href="/admin/settings">設定</a>' : ''}</nav>${body}${VIEWER}`),
+const render = (me, unread, title, body, status = 200) => new Response(page(`${title}｜${APP}`, `<p class="brand">${APP}</p><nav><a href="/admin">友だち</a><a href="/admin/chat">トーク${unread ? ` <span class="unread">${unread}</span>` : ''}</a><a href="/admin/broadcast">一斉配信</a><a href="/admin/scenarios">シナリオ</a><a href="/admin/links">リンク</a><a href="/admin/rules">ルール</a><a href="/admin/stats">集計</a><a href="/admin/qr">入会QR</a><a href="/admin/media">画像・動画</a>${me.role === 'owner' ? '<a href="/admin/settings">設定</a>' : ''}</nav>${body}${VIEWER}`),
   { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 const SOURCE = { chat: '', scenario: '自動配信', reply: '自動応答', broadcast: '一斉配信', proline: 'プロライン' };
 const PER_PAGE = 50;
@@ -64,6 +70,18 @@ export async function handleAdmin(req, env, engine, line) {
       return now ? Response.json(now) : Response.json({ error: '配信が見つかりません。' }, { status: 404 });
     } catch (e) {
       if (!(e instanceof InputError)) console.error('broadcast', e);
+      return Response.json({ error: e instanceof InputError ? e.message : `処理に失敗しました：${e.message}` }, { status: e instanceof InputError ? 400 : 500 });
+    }
+  }
+  // ---- シナリオ編集の保存・テスト送信（JSON） ----
+  const sapi = p.match(/^\/admin\/scenarios\/(save|test)$/);
+  if (sapi && req.method === 'POST') {
+    if (denied) return Response.json({ error: 'この操作はオーナーだけができます。' }, { status: 403 });
+    try {
+      const body = await req.json();
+      return Response.json(sapi[1] === 'save' ? await saveScenario(engine, me, body) : await testStep(engine, body));
+    } catch (e) {
+      if (!(e instanceof InputError)) console.error('scenario', e);
       return Response.json({ error: e instanceof InputError ? e.message : `処理に失敗しました：${e.message}` }, { status: e instanceof InputError ? 400 : 500 });
     }
   }
@@ -133,13 +151,20 @@ export async function handleAdmin(req, env, engine, line) {
       }
     } else if (req.method === 'POST') {
       if (form.op === 'notify' && (form.on === '1' || form.on === '0') && await engine.getUser(id)) { await engine.upsertUser(id, { notify: Number(form.on) }); flash = form.on === '1' ? '新着通知をオンにしました。' : '新着通知をオフにしました。'; }
-      if (form.op === 'join_done' && STORES[form.store]) { await engine.enroll(id, STORES[form.store].done); flash = `${STORES[form.store].name}の入会完了を登録しました。`; }
-      if (form.op === 'start' && SCENARIOS[form.scenario]) { await engine.enroll(id, form.scenario); flash = 'シナリオに登録しました。'; }
+      if (form.op === 'join_done' && STORES[form.store]) { flash = await engine.enroll(id, STORES[form.store].done) ? `${STORES[form.store].name}の入会完了を登録しました。` : '入会完了のシナリオが停止中のため、登録できません。「シナリオ」の画面で有効にしてください。'; }
+      if (form.op === 'start' && Object.hasOwn(await engine.scenarios(), form.scenario || '')) flash = await engine.enroll(id, form.scenario) ? 'シナリオに登録しました。' : 'このシナリオは停止中のため、登録できません。';
       if (form.op === 'stop') { await engine.stopScenario(id, form.scenario); flash = 'シナリオを止めました。'; }
       if (form.op === 'tag_add' && form.tag) { await engine.applyActions(id, { tagsAdd: [form.tag.trim()] }); flash = 'タグを付けました。'; }
       if (form.op === 'tag_remove') { await engine.applyActions(id, { tagsRemove: [form.tag] }); flash = 'タグを外しました。'; }
       if (form.op === 'menu' && RICH_MENUS[form.menu]) { await engine.setMenu(id, form.menu); flash = 'メニューを切り替えました。'; }
       if (form.op === 'unschedule') { await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = '予約を取り消しました。'; }
+      if (form.op === 'coupon_use') {
+        // 店頭でクーポン画面を見せてもらえなかったとき用。期限内・未使用のものだけ
+        const now = engine.now();
+        const r = await db.prepare('UPDATE coupons SET used_at=? WHERE token=? AND user_id=? AND used_at IS NULL AND expires_at>?').bind(now, form.token || '', id, now).run();
+        if (r.meta?.changes) { const c = await db.prepare('SELECT kind FROM coupons WHERE token=?').bind(form.token).first(); await engine.log(id, 'coupon_used', `${c.kind} (${me.name})`); flash = 'クーポンを使用済みにしました。'; }
+        else flash = 'このクーポンは使用済みか、期限が切れています。';
+      }
       if (form.op === 'note') { await engine.upsertUser(id, { note: form.note }); flash = 'メモを保存しました。'; }
       await engine.log(id, 'admin', `${form.op} (${me.name})`);
       await engine.processDue({ maxRounds: 3, maxQueries: 20 });
@@ -153,7 +178,9 @@ export async function handleAdmin(req, env, engine, line) {
     const enr = (await db.prepare('SELECT * FROM enrollments WHERE user_id=? ORDER BY id DESC LIMIT 20').bind(id).all()).results;
     const ev = (await db.prepare('SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 30').bind(id).all()).results;
     const templates = (await db.prepare('SELECT title, body FROM templates ORDER BY title').all()).results;
+    const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
     const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
+    const scenarios = await engine.scenarios();
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
       ${flash ? `<p class="flash">${esc(flash)}</p>` : ''}
@@ -169,10 +196,16 @@ export async function handleAdmin(req, env, engine, line) {
         <p>画像URL（任意・https）<input name="image" size="40" value="${esc(draft.image)}"></p><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>`}
         ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc((b.text || '[画像]').slice(0, 60))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+      <div class="card" id="coupons"><b>クーポン</b>
+        ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
+          const now = engine.now();
+          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button class="sub">使用済みにする</button></form>`;
+          return `<tr><td><a href="/c/${esc(c.token)}" target="_blank" rel="noreferrer">${esc(COUPONS[c.kind]?.title || c.kind)}</a></td><td>${fmt(c.issued_at)}</td><td>${fmt(c.expires_at)}</td><td>${state}</td></tr>`;
+        }).join('')}</table>` : '<p class="small">まだ発行していません。</p>'}</div>
       <div class="card"><b>入会完了（アンカレ・ラウンジ登録後に押す）</b><br>
         ${Object.entries(STORES).map(([k, s]) => `<form method="post" style="display:inline"><input type="hidden" name="op" value="join_done"><input type="hidden" name="store" value="${k}"><button>${esc(s.name)}</button></form>`).join(' ')}</div>
       <div class="card">
-        <form method="post"><input type="hidden" name="op" value="start">シナリオ登録 <select name="scenario">${opt(SCENARIOS, (k, v) => `${k}: ${v.name}`)}</select> <button>登録</button></form><br>
+        <form method="post"><input type="hidden" name="op" value="start">シナリオ登録 <select name="scenario">${opt(Object.fromEntries(Object.entries(scenarios).filter(([, s]) => s.enabled)), (k, v) => `${k}: ${v.name}`)}</select> <button>登録</button></form><br>
         <form method="post"><input type="hidden" name="op" value="menu">メニュー切替 <select name="menu">${opt(RICH_MENUS, (k) => k)}</select> <button>切替</button></form><br>
         <form method="post"><input type="hidden" name="op" value="tag_add">タグ追加 <input name="tag"> <button>追加</button></form><br>
         <form method="post"><input type="hidden" name="op" value="note">メモ <input name="note" value="${esc(u.note || '')}" size="40"> <button>保存</button></form>
@@ -182,15 +215,38 @@ export async function handleAdmin(req, env, engine, line) {
         <form method="post" style="display:inline"><input type="hidden" name="op" value="notify"><input type="hidden" name="on" value="${u.notify ? 0 : 1}"><button${u.notify ? ' class="sub"' : ''}>${u.notify ? '通知をやめる' : '新着通知を受け取る'}</button></form>
         ${u.notify ? '<form method="post" style="display:inline"><input type="hidden" name="op" value="notify_test"><button>テスト通知を送る（1通）</button></form>' : ''}</div>`}
       <h3>シナリオ</h3><table><tr><th>シナリオ</th><th>進行</th><th>次の送信</th><th>状態</th><th></th></tr>
-        ${enr.map((e) => `<tr><td>${esc(e.scenario)}: ${esc(SCENARIOS[e.scenario]?.name)}</td><td>${e.step}/${SCENARIOS[e.scenario]?.steps.length ?? '?'}</td><td>${e.status === 'active' ? fmt(e.next_at) : ''}</td><td>${esc(e.status)}</td>
+        ${enr.map((e) => `<tr><td>${esc(e.scenario)}: ${esc(scenarios[e.scenario]?.name || '（削除済み）')}</td><td>${e.step}/${scenarios[e.scenario]?.steps.length ?? '?'}</td><td>${e.status === 'active' ? fmt(e.next_at) : ''}</td><td>${esc(e.status)}${e.status === 'active' && scenarios[e.scenario]?.enabled === false ? '（シナリオ停止中）' : ''}</td>
         <td>${e.status === 'active' ? `<form method="post"><input type="hidden" name="op" value="stop"><input type="hidden" name="scenario" value="${esc(e.scenario)}"><button class="sub">停止</button></form>` : ''}</td></tr>`).join('')}</table>
       <h3>履歴</h3><table>${ev.map((e) => `<tr><td>${fmt(e.at)}</td><td>${esc(e.kind)}</td><td>${esc(e.detail)}</td></tr>`).join('')}</table>`);
   }
 
   // ---- 一斉配信 ----
   if (p === '/admin/broadcast') return html('一斉配信', await broadcastPage(db, url, me, url.searchParams.get('id') ? null : await quota(line), env.PUBLIC_URL));
+  // ---- シナリオ ----
+  if (p === '/admin/scenarios') {
+    let error = '';
+    if (req.method === 'POST') {
+      try {
+        const r = await changeScenario(engine, me, form);
+        return new Response(null, { status: 303, headers: { location: `/admin/scenarios?${r.id ? `id=${r.id}&` : ''}done=${r.msg}` } });
+      } catch (e) { if (!(e instanceof InputError)) throw e; error = e.message; }
+    }
+    return html('シナリオ', await scenariosPage(engine, url, me, error), error ? 400 : 200);
+  }
   // ---- リンク・集計・設定 ----
-  if (p === '/admin/links') { const flash = req.method === 'POST' ? await createLink(db, form, engine.now()) : ''; return html('リンク', await linksPage(db, env, url, me, flash)); }
+  if (p === '/admin/links') {
+    const scenarios = await engine.scenarios();
+    let flash = '';
+    if (req.method === 'POST' && form.op === 'inflow') {
+      try { await addInflow(db, form, scenarios, engine.now()); flash = '流入リンクを作りました。'; } catch (e) { if (!(e instanceof InputError)) throw e; flash = e.message; }
+    } else if (req.method === 'POST') flash = await createLink(db, form, engine.now());
+    return html('リンク', `${await linksPage(db, env, url, me, flash)}${url.searchParams.get('id') ? '' : await inflowSection(db, env, me, scenarios)}`);
+  }
+  if (p === '/admin/rules') {
+    const scenarios = await engine.scenarios();
+    const flash = req.method === 'POST' ? await changeRules(db, form, scenarios, engine.now()) : '';
+    return html('IF-THENルール', await rulesPage(db, me, { replies: Object.keys(REPLIES), scenarios, flash }));
+  }
   if (p === '/admin/stats') return html('集計', await statsPage(db, engine.now(), await quota(line)));
   if (p === '/admin/settings') {
     const res = await html('設定', await settingsPage(engine, req.method === 'POST' ? await changeSettings(engine, form) : {}, { q: url.searchParams.get('staff_q') || '', pick: url.searchParams.get('pick') || '' }));

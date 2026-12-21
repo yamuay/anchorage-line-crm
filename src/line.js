@@ -24,8 +24,9 @@ export class Line {
   }
   // LINEは1回5件まで
   // retryKey は5件までのときだけ使える（同じキーで送り直しても二重に届かない）
-  async push(to, messages, retryKey) {
-    for (let i = 0; i < messages.length; i += 5) await this.call('POST', '/message/push', { to, messages: messages.slice(i, i + 5) }, messages.length <= 5 ? retryKey : undefined);
+  // silent は、相手のスマホで通知を鳴らさずに届ける
+  async push(to, messages, retryKey, { silent = false } = {}) {
+    for (let i = 0; i < messages.length; i += 5) await this.call('POST', '/message/push', { to, messages: messages.slice(i, i + 5), ...(silent ? { notificationDisabled: true } : {}) }, messages.length <= 5 ? retryKey : undefined);
   }
   async reply(replyToken, messages) {
     return this.call('POST', '/message/reply', { replyToken, messages: messages.slice(0, 5) });

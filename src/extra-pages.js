@@ -2,7 +2,7 @@
 import { esc } from './html.js';
 import { InputError } from './broadcast.js';
 import { KEYWORDS, STORES } from './config/content.js';
-import { SCENARIOS } from './engine.js';
+import { loadScenarios } from './scenarios.js';
 import { addLink } from './links.js';
 import { addStaff, nextLogin, resetStaff, sendLogin, setNotify, staffCandidates, withIcons } from './staff.js';
 import { canPartial, keywordRules, monthly, saveKeyword } from './extras.js';
@@ -82,10 +82,10 @@ export async function linksPage(db, env, url, me, flash) {
     const l = await db.prepare('SELECT * FROM links WHERE id=?').bind(id).first();
     if (!l) return '<p>リンクが見つかりません。</p>';
     const who = (await db.prepare('SELECT c.*, u.display_name FROM link_clicks c LEFT JOIN users u ON u.user_id=c.user_id WHERE c.link_id=? ORDER BY c.at DESC LIMIT 500').bind(id).all()).results;
-    return `<h2>${esc(l.label || '配信中のリンク')}</h2><div class="card">クリック ${l.clicks}回${l.tag ? ` ／ 付けるタグ：${esc(l.tag)}` : ''}${l.scenario ? ` ／ 始めるシナリオ：${esc(SCENARIOS[l.scenario]?.name || l.scenario)}` : ''}<br><span class="small">行き先：${esc(l.url)}<br>計測用：${esc(`${base}/l/${l.code}`)}</span></div>
+    return `<h2>${esc(l.label || '配信中のリンク')}</h2><div class="card">クリック ${l.clicks}回${l.tag ? ` ／ 付けるタグ：${esc(l.tag)}` : ''}${l.scenario ? ` ／ 始めるシナリオ：${esc((await loadScenarios(db))[l.scenario]?.name || l.scenario)}` : ''}<br><span class="small">行き先：${esc(l.url)}<br>計測用：${esc(`${base}/l/${l.code}`)}</span></div>
       <h3>クリックした人（${who.length}人）</h3><table><tr><th>名前</th><th>回数</th><th>最初のクリック</th></tr>${who.map((w) => `<tr><td><a href="/admin/user/${esc(w.user_id)}">${esc(w.display_name || '(名前なし)')}</a></td><td>${w.n}</td><td>${fmt(w.at)}</td></tr>`).join('') || '<tr><td colspan="3">人ごとの記録はありません。</td></tr>'}</table><p><a href="/admin/links">← リンク一覧</a></p>`;
   }
-  const rows = (await db.prepare('SELECT l.*, b.title FROM links l LEFT JOIN broadcasts b ON b.id=l.broadcast_id ORDER BY l.id DESC LIMIT 200').all()).results;
+  const rows = (await db.prepare('SELECT l.*, b.title FROM links l LEFT JOIN broadcasts b ON b.id=l.broadcast_id WHERE l.kind IS NULL ORDER BY l.id DESC LIMIT 200').all()).results;
   const add = `https://line.me/R/ti/p/${encodeURIComponent(env.LINE_OA_ID || '')}`;
   return `${flash ? `<p class="flash">${esc(flash)}</p>` : ''}<h2>リンクのクリック計測</h2>
     <p class="small">チラシやInstagramなど、置き場所ごとにリンクを作ると、どこから開かれたかを比べられます。数えるのはクリックの回数で、友だち追加の人数ではありません。</p>

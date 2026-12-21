@@ -7,7 +7,7 @@ const env = () => ({ DB: fakeD1(), PUBLIC_URL: 'https://step.example', ADMIN_PAS
 const auth = { authorization: 'Basic ' + btoa('owner:pw') };
 const ctx = { waitUntil() {} };
 
-for (const p of ['/admin/dashboard', '/admin/scenarios', '/admin/automation', '/admin/rules', '/admin/richmenu']) {
+for (const p of ['/admin/dashboard', '/admin/automation', '/admin/richmenu']) {
   test(`${p} は友だち一覧に化けずに404`, async () => {
     const res = await worker.fetch(new Request(`https://step.example${p}`, { headers: auth }), env(), ctx);
     assert.equal(res.status, 404);

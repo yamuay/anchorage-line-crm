@@ -2,9 +2,13 @@
 import { lineIdOf, toSql } from './proline.mjs';
 import { resumePoints } from './resume.mjs';
 import { STORES } from '../../src/config/content.js';
+import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
 import { RICH_MENUS } from '../../src/config/richmenus.js';
 
-export function buildCutover(data, r, { until, idMap = {}, menus = {}, now }) {
+export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now }) {
+  // プロラインの履歴から分かるのは「組み込みの何通目か」。画面で編集したシナリオは、編集後の位置に直す
+  const edited = mergeScenarios(scenarios);
+  const moved = Object.fromEntries(Object.keys(SCENARIOS).map((id) => [id, remapSteps(edited[id].steps.map((s) => s.base ?? null), SCENARIOS[id].steps.length)]));
   // 今お客様に表示されているメニューが分かる人は、それを優先する
   const tags = [...r.tags];
   const users = r.users.map((u) => {
@@ -25,7 +29,7 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, now }) {
     if (!user_id) { noId++; continue; }
     for (const p of points) {
       const k = `${user_id} ${p.scenario}`;
-      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p }); }
+      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
     }
   }
   const t = Number(until);
@@ -55,5 +59,5 @@ WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=v.column1 AND u.blocked=0)
     '4-start.sql': "UPDATE enrollments SET status='active' WHERE status='held';\n",
     'stop.sql': "UPDATE enrollments SET status='held' WHERE status='active';\n",
   };
-  return { users, held, noId, files };
+  return { users, held, noId, files, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
 }

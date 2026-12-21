@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 export function fakeD1() {
   const db = new DatabaseSync(':memory:');
-  for (const f of ['0001_init.sql', '0002_messages.sql', '0003_notify.sql', '0004_import.sql', '0005_broadcast.sql', '0006_step.sql', '0007_staff_friend.sql', '0008_login_limit.sql']) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8'));
+  for (const f of ['0001_init.sql', '0002_messages.sql', '0003_notify.sql', '0004_import.sql', '0005_broadcast.sql', '0006_step.sql', '0007_staff_friend.sql', '0008_scenarios.sql', '0009_rules.sql', '0010_inflow.sql', '0011_login_limit.sql']) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8'));
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,

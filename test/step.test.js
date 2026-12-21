@@ -77,7 +77,7 @@ test('誰がクリックしたかの記録：最初のクリックでタグと�
   await click(s, url('U1')); await click(s, url('U1')); await click(s, `${url('U0').slice(0, -1)}z`); await click(s, url('U0').replace(/\/[^/]+$/, '/1-0000000000000000'));
   assert.deepEqual(s.q('SELECT user_id,n FROM link_clicks').map((r) => ({ ...r })), [{ user_id: 'U1', n: 2 }]);
   assert.deepEqual(s.q('SELECT user_id,tag FROM user_tags').map((r) => r.user_id + r.tag), ['U1興味あり']); assert.equal(s.q("SELECT * FROM enrollments WHERE scenario='44'").length, 1);
-  assert.match(await (await s.req(`/admin/links?id=${s.q('SELECT id FROM links')[0].id}`)).text(), /クリックした人（1人）/);
+  assert.match(await (await s.req(`/admin/links?id=${s.q('SELECT id FROM links WHERE kind IS NULL')[0].id}`)).text(), /クリックした人（1人）/);
   assert.match((await s.bc(text('a'), { track: { mode: 'count', tag: 'x' } })).error, /誰がクリック/);
   assert.equal(trackBubbles(text('https://crm.example/c/1'), { mode: 'count' }, 'https://crm.example').links.length, 0);
 });
