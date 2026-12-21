@@ -9,6 +9,7 @@ import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
 import { sendScheduled } from './extras.js';
 import { openLink } from './links.js';
+import { cleanLoginFailures } from './staff.js';
 import { inflowCallback, openInflow } from './inflow.js';
 
 const S3_BASE = 'https://autolinejp.s3.amazonaws.com/u6iW0tc8ZM/';
@@ -80,6 +81,8 @@ export default {
         if (!busy && engine.db.count < 38) await runImport(env);
       }
     })());
+    // 取り込みや配信が失敗しても、ログイン失敗の記録の掃除は別に行う（Codex STEP-003-A2 指摘5）
+    ctx.waitUntil(cleanLoginFailures(env.DB, Date.now()).catch((e) => console.error('login cleanup', e?.message || e)));
   },
 };
 
