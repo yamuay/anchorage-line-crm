@@ -14,7 +14,8 @@
 - **Codex 呼び出し**: OPS-002-A3（3/10、`9c9306d`、パッチ SHA-256 `e20a6937263cb0afece44178d4026c185c9fb7a411ecef53f8bcff709c32888b`）FAIL（P1 3・P2 2）。A2 の 1・2・4 と A1 の 1 は RESOLVED。要約は `review_feedback/OPS-002_A3_summary.md`
 - **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（Linux、A3 のあと）。`9c9306d` では Ryota の PC（Windows、Python 3.12.10）でも ALL PASS（PASS 531 行・FAIL 0 行）
 - **NOT RUN**: A3 のあとの修正の Codex レビュー（A4）。`scripts/test-launchers.ps1` は変えていない（CI で回る）
-- **人が確かめる項目**: (1) 上の (2)(3) の決め方でよいか (2) この PR 自体は権限を広げる変更なので、マージの前に持ち主に確かめる
+- **持ち主の決定**: Ryota 2026-12-21 決定カード「マージをまかせる仕組み、どこまで固めますか？」で「柵として受け入れて進める」を選択。A3 の P1 #1（gh の実行ファイル・トークン）と #3（GitHub 側での強制）は ACCEPTED
+- **人が確かめる項目**: (1) `main` のルールセットで CI（checks・launchers）を必須にする (2) この PR 自体は権限を広げる変更なので、マージの前に持ち主に確かめる
 
 ## OPS-001 Codex レビュー A4（PASS）と軽い指摘への対応 — Claude 2026-12-21
 
