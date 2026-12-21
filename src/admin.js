@@ -197,7 +197,7 @@ export async function handleAdmin(req, env, engine, line) {
       <div class="card" id="coupons"><b>クーポン</b>
         ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
           const now = engine.now();
-          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button class="sub">使用済みにする</button></form>`;
+          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button>使用済みにする</button></form>`;
           return `<tr><td><a href="/c/${esc(c.token)}" target="_blank" rel="noreferrer">${esc(COUPONS[c.kind]?.title || c.kind)}</a></td><td>${fmt(c.issued_at)}</td><td>${fmt(c.expires_at)}</td><td>${state}</td></tr>`;
         }).join('')}</table>` : '<p class="small">まだ発行していません。</p>'}</div>
       <div class="card"><b>入会完了（アンカレ・ラウンジ登録後に押す）</b><br>

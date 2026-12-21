@@ -14,7 +14,7 @@ main{max-width:900px;margin:0 auto;padding:16px}
 .badge{margin:12px;padding:8px;background:#e8f7ee;border-radius:6px;font-weight:bold;text-align:center}
 .badge.used{background:#eee;color:#888}.desc{padding:0 12px 12px;line-height:1.7;font-size:14px}
 button,.btn{white-space:nowrap;background:#06C755;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
-button.use{display:block;margin:0 12px 12px;width:calc(100% - 24px);background:#666}
+button.use{display:block;margin:0 12px 12px;width:calc(100% - 24px)}
 button.sub{background:#888}table{border-collapse:collapse;width:100%;background:#fff}
 td,th{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;font-size:14px;vertical-align:top}
 nav a{margin-right:12px}input,select,textarea{font-size:14px;padding:6px}textarea{width:100%;min-height:120px}
