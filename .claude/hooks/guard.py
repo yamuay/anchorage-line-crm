@@ -981,12 +981,15 @@ def _merge_like(raw: str) -> bool:
 
 
 def main() -> None:
-    raw = ""
     try:
         raw = sys.stdin.read()
+    except Exception:
+        # the request could not even be read: refuse it (OPS-002, Codex A4 #1)
+        block("BLOCKED: the guard could not read this request, so it is refused (fail closed).")
+    try:
         data = json.loads(raw)
-        if not isinstance(data, dict) or not isinstance(data.get("tool_name", ""), str) \
-                or not isinstance(data.get("tool_input") or {}, dict):
+        if not isinstance(data, dict) or not isinstance(data.get("tool_name"), str) \
+                or not isinstance(data.get("tool_input"), dict):
             raise ValueError("payload does not have the expected shape")
         tool = data.get("tool_name", "")
     except Exception:

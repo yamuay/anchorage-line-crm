@@ -744,5 +744,23 @@ with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as _
     _hooks = [h for m in json.load(_f)["hooks"]["PreToolUse"] for h in m["hooks"] if "guard.py" in h.get("command", "")]
 check("project config: the guard hook blocks when it fails (onFailure)", [h.get("onFailure") for h in _hooks], ["block"])
 
+
+# Codex OPS-002-A4: a stdin read error blocks; missing or falsey fields count as wrong-shaped
+def run_bytes_with_config(cfg, data, project_dir):
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "guard.py")
+    shutil.copyfile(os.path.join(HERE, "guard.py"), g)
+    with open(os.path.join(d, "guard_config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project_dir, PYTHONIOENCODING="utf-8:strict", PYTHONUTF8="1")
+    return subprocess.run([sys.executable, g], input=data, capture_output=True, env=env).returncode
+
+
+check("fail closed: stdin that cannot be decoded (read error)", run_bytes_with_config(MERGE_ON, b'{"tool_name": "Bash", "tool_input": {"command": "\xff\xfe"}}', TMP_MAIN), 2)
+check("fail closed: missing tool_name mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_input": {"command": "echo merge"}}', TMP_MAIN), 2)
+check("fail closed: list tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": [], "x": "merge"}', TMP_MAIN), 2)
+check("fail closed: missing tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "x": "merge"}', TMP_MAIN), 2)
+check("fail open: missing tool_input without merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash"}', TMP_MAIN), 0)
+
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)
