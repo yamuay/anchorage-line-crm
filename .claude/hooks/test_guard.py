@@ -762,5 +762,21 @@ check("fail closed: list tool_input mentioning merge", run_raw_with_config(MERGE
 check("fail closed: missing tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "x": "merge"}', TMP_MAIN), 2)
 check("fail open: missing tool_input without merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash"}', TMP_MAIN), 0)
 
+
+# Codex OPS-002-A5 #1: exit 2 even when stderr is closed
+def run_closed_stderr(cfg, payload, project_dir):
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "guard.py")
+    shutil.copyfile(os.path.join(HERE, "guard.py"), g)
+    with open(os.path.join(d, "guard_config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project_dir)
+    code = "import sys, runpy; sys.stderr.close(); sys.argv = [%r]; runpy.run_path(%r, run_name='__main__')" % (g, g)
+    return subprocess.run([sys.executable, "-c", code], input=json.dumps(payload), capture_output=True,
+                          text=True, env=env).returncode
+
+
+check("block with a closed stderr still exits 2", run_closed_stderr(MERGE_ON, sh("git push origin main"), TMP_MAIN), 2)
+
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)

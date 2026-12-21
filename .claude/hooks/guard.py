@@ -28,7 +28,10 @@ Enforces in code what CLAUDE.md / AGENTS.md state in prose:
      powershell -EncodedCommand) are refused.
 
 Exit code 2 = block; the stderr text is shown to Claude.
-Any internal error fails OPEN (exit 0) so a broken hook never bricks a session;
+Internal errors: a stdin read failure blocks; an unreadable or wrong-shaped payload, or an
+error while checking a shell request, blocks when the request mentions "merge" (or holds a
+\\u escape); any other internal error fails OPEN (exit 0) so a broken hook never bricks a
+session. A hook that cannot start or times out blocks through settings.json `onFailure`.
 settings.json `permissions.deny` is the second layer. It is a text check, not a sandbox:
 a fence against accidental mistakes, not a security boundary.
 """
@@ -126,8 +129,12 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 
 
 def block(msg: str) -> None:
-    sys.stderr.write(msg.rstrip() + "\n")
-    sys.exit(2)
+    try:  # the message is best effort; exit 2 must happen even if stderr is broken (Codex OPS-002-A5 #1)
+        sys.stderr.write(msg.rstrip() + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+    raise SystemExit(2)
 
 
 def repo_root(data: dict) -> str:

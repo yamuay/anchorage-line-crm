@@ -3,6 +3,15 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## OPS-002 A5 の軽い指摘（P2）を直す — Claude 2026-12-21
+
+> PR 22 は `f5a92bc` で Codex A5 が PASS。Ryota 2026-12-21 決定カードで「マージしてよい」を選択し、Claude が PR 1（`fc70162`、マージ `613e7f3`）と PR 22（`f5a92bc`、マージ `e5740d6`）をマージした。A5 の P2 2 件は、手順書の「P2 はマージを止めない。別の PR にする」に沿って、この PR で直す。ブランチ `ops-002-a5-p2`。
+
+- **変更ファイル**: `.claude/hooks/guard.py`（`block()` が stderr に書けなくても exit 2、説明文）、`.claude/hooks/test_guard.py`（テスト 1 件）、`review_feedback/OPS-002_A5_summary.md`、`progress.md`
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（Linux）。直す前の guard は、stderr を閉じると exit 0 になることを確かめた
+- **NOT RUN**: Codex のレビュー（OPS-002-A6）
+- **人が確かめる項目**: `main` のルールセット（PR 必須・force push 禁止・削除禁止・CI 必須）
+
 ## OPS-002 PR のマージを Claude にまかせる — Claude 2026-12-21
 
 > Ryota 2026-12-21「まぜマージできないの？」「毎回まかせたいのでルールを変えるPRを作って」。ブランチ `ops-002-claude-merge`（`ops-001-review-harness` の上に作った）。
