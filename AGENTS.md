@@ -6,7 +6,7 @@
 
 ## 役割の分離
 
-- **実装役（Claude）** は、承認された変更を作業ブランチで実装し、コミット・プッシュ・PR の作成まで行う。PR のマージは `docs/MERGE_PROCEDURE.md` の条件を満たしたときだけ行う（Ryota 2026-12-21「毎回まかせたいのでルールを変えるPRを作って」）。`main` への直接 push、force push、rebase、reset、tag、PR のクローズ・承認、squash・rebase・`--admin`・自動マージはしない。
+- **実装役（Claude）** は、承認された変更を作業ブランチで実装し、コミット・プッシュ・PR の作成まで行う。PR のマージは `docs/MERGE_PROCEDURE.md` の条件を満たしたときだけ行う。Claude の権限を広げる PR（`.claude/`・`scripts/run-*.ps1`・`guard_config.json` を変えて、Claude ができることを増やす・止める範囲を狭める変更）は、マージの前に持ち主の明示の言葉をもらう（`docs/MERGE_PROCEDURE.md`「持ち主の確認が要る PR」）（Ryota 2026-12-21「毎回まかせたいのでルールを変えるPRを作って」）。`main` への直接 push、force push、rebase、reset、tag、PR のクローズ・承認、squash・rebase・`--admin`・自動マージはしない。
 - **レビュー役（Codex）** は、PR の差分を、新しい読み取り専用のセッションでレビューする。大きな機能では、実装の前に設計の下書きと実現性も確かめる。具体的で直せる指摘（重さ・ファイルと行・問題・再現・直し方）を書く。ファイルは書き換えない。自分の設計を自分で承認しない。
   起動のしかたは 2 つだけ: (1) PC では信頼済みのランチャー `scripts/run-codex-review.ps1`（`gpt-6.2-sol`・reasoning effort `medium`・`-s read-only`・`--ephemeral`・ユーザー側の MCP は止める）、(2) PR に `@codex review` とコメントする（GitHub の Codex 連携）。`codex` の直接起動は `.claude/hooks/guard.py` が止める。
   独立性の限界（レビュー記録に毎回書く）: Claude がプロンプトを書く。読み取り専用でもディスク上のメモは読める。だから「Codex のレビュー」であって、完全に独立したレビューではない。

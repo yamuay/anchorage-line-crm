@@ -8,9 +8,10 @@
 > Ryota 2026-12-21「まぜマージできないの？」「毎回まかせたいのでルールを変えるPRを作って」。ブランチ `ops-002-claude-merge`（`ops-001-review-harness` の上に作った）。
 
 - **変更ファイル**: `docs/MERGE_PROCEDURE.md`（マージ担当を Claude に、マージしてよい条件、決まった形）、`.claude/hooks/guard.py`・`test_guard.py`・`guard_config.json`（`claude_merges_prs`。決まった形の `gh pr merge` と `gh api PUT .../merge` だけ通す）、`.claude/settings.json`（`gh pr merge` を deny から allow へ。形は guard が確かめる）、`CLAUDE.md`、`AGENTS.md`、`README.md`、`.claude/commands/team-cycle.md`、`feature_list.json`
-- **自分の解釈で決めたこと**: (1) マージはマージコミットだけ、先頭の SHA を必ず指定（squash・rebase・`--admin`・自動マージ・ブランチ削除は通さない） (2) Codex の PASS のあとに増えたコミットが文書と記録だけなら、そのままマージしてよい。コードなどを変えていたらレビューし直す (3) Claude の権限を広げる PR は、持ち主の確認がないとマージしない (4) 本番への反映は、これまでどおり毎回持ち主に確かめる (5) 既定の設定（`guard_config.json` が無いとき）はマージを止めたまま
-- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（マージの形のテスト 24 件を追加）
-- **NOT RUN**: Codex のレビュー（PC で回す）、`scripts/test-launchers.ps1`（変えていない。CI で回る）
+- **自分の解釈で決めたこと**: (1) マージはマージコミットだけ、先頭の SHA を必ず指定（squash・rebase・`--admin`・自動マージ・ブランチ削除は通さない） (2) マージしてよいのは、Codex が先頭の SHA そのものを PASS したときだけ（A1 指摘3 で「文書だけなら可」の例外をやめた） (3) Claude の権限を広げる PR は、持ち主の確認がないとマージしない (4) 本番への反映は、これまでどおり毎回持ち主に確かめる (5) 既定の設定（`guard_config.json` が無いとき）はマージを止めたまま
+- **Codex 呼び出し**: OPS-002-A1（1/10、`9aec9ab`、パッチ SHA-256 `37b5ac9dd9683cf277c4cea88900db615811629c09f78c66c2a0e387309856f2`）FAIL（P1 3・P2 1）。要約は `review_feedback/OPS-002_A1_summary.md`。直して A2 へ
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（マージの形のテスト: 通す 3・止める 30・設定が無い／違うとき止める 8・本番の設定 2・止める側に倒す 2）
+- **NOT RUN**: A1 のあとの修正の Codex レビュー（A2）、`scripts/test-launchers.ps1`（変えていない。CI で回る）
 - **人が確かめる項目**: (1) 上の (2)(3) の決め方でよいか (2) この PR 自体は権限を広げる変更なので、マージの前に持ち主に確かめる
 
 ## OPS-001 Codex レビュー A4（PASS）と軽い指摘への対応 — Claude 2026-12-21

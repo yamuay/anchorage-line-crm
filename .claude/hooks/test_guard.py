@@ -639,39 +639,66 @@ check("bad config: acceptance as a string does not crash",
 
 
 # --- OPS-002 (owner 2026-12-21: "毎回まかせたいのでルールを変えるPRを作って"): with
-# claude_merges_prs, a PR merge in one pinned form only (merge commit + reviewed head SHA)
+# claude_merges_prs + merge_repo, a PR merge as one exact token list only (Codex OPS-002-A1 #1)
 SHA = "0123456789abcdef0123456789abcdef01234567"
-MERGE_ON = {"protected_branches": ["main"], "claude_merges_prs": True}
+R = "yamuay/anchorage-line-crm"
+MERGE_ON = {"protected_branches": ["main"], "claude_merges_prs": True, "merge_repo": R}
+CLI = "gh pr merge 15 --repo %s --merge --match-head-commit %s" % (R, SHA)
+API = "gh api -X PUT repos/%s/pulls/15/merge -f merge_method=merge -f sha=%s" % (R, SHA)
 for label, cmd, want in [
-    ("allow: gh pr merge pinned", "gh pr merge 15 --merge --match-head-commit " + SHA, 0),
-    ("allow: gh pr merge pinned, = form, -R", "gh -R o/r pr merge 15 --merge --match-head-commit=" + SHA, 0),
-    ("allow: gh api PUT merge pinned", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA, 0),
-    ("allow: gh api PUT merge, -F and --method=", "gh api --method=PUT repos/o/r/pulls/15/merge -F merge_method=merge --field sha=" + SHA, 0),
-    ("block: gh pr merge without sha", "gh pr merge 15 --merge", 2),
-    ("block: gh pr merge short sha", "gh pr merge 15 --merge --match-head-commit abc123", 2),
-    ("block: gh pr merge squash", "gh pr merge 15 --squash --match-head-commit " + SHA, 2),
-    ("block: gh pr merge rebase", "gh pr merge 15 --rebase --match-head-commit " + SHA, 2),
-    ("block: gh pr merge --admin", "gh pr merge 15 --merge --admin --match-head-commit " + SHA, 2),
-    ("block: gh pr merge --auto", "gh pr merge 15 --merge --auto --match-head-commit " + SHA, 2),
-    ("block: gh pr merge --delete-branch", "gh pr merge 15 --merge -d --match-head-commit " + SHA, 2),
-    ("block: gh pr merge no number", "gh pr merge --merge --match-head-commit " + SHA, 2),
-    ("block: gh api PUT merge squash", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=squash -f sha=" + SHA, 2),
-    ("block: gh api PUT merge without sha", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge", 2),
-    ("block: gh api PUT merge extra field", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA + " -f commit_title=x", 2),
-    ("block: gh api PUT merge --input", "gh api -X PUT repos/o/r/pulls/15/merge --input body.json", 2),
-    ("block: gh api POST merge", "gh api -X POST repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA, 2),
-    ("block: gh api PUT other endpoint", "gh api -X PUT repos/o/r/contents/a -f merge_method=merge -f sha=" + SHA, 2),
+    ("allow: exact CLI form", CLI, 0),
+    ("allow: exact API form", API, 0),
+    ("allow: exact CLI form via bash -c", "bash -c '%s'" % CLI, 0),
+    ("block: CLI without --repo", "gh pr merge 15 --merge --match-head-commit " + SHA, 2),
+    ("block: CLI other repo", "gh pr merge 15 --repo other/repo --merge --match-head-commit " + SHA, 2),
+    ("block: CLI -R short form", "gh pr merge 15 -R %s --merge --match-head-commit %s" % (R, SHA), 2),
+    ("block: CLI global -R before pr", "gh -R other/repo " + CLI[3:], 2),
+    ("block: CLI other order", "gh pr merge 15 --merge --repo %s --match-head-commit %s" % (R, SHA), 2),
+    ("block: CLI = form", "gh pr merge 15 --repo %s --merge --match-head-commit=%s" % (R, SHA), 2),
+    ("block: CLI short sha", "gh pr merge 15 --repo %s --merge --match-head-commit abc123" % R, 2),
+    ("block: CLI uppercase sha", CLI.replace(SHA, SHA.upper()), 2),
+    ("block: CLI squash", CLI.replace("--merge", "--squash"), 2),
+    ("block: CLI rebase", CLI.replace("--merge", "--rebase"), 2),
+    ("block: CLI --admin", CLI + " --admin", 2),
+    ("block: CLI --auto", CLI + " --auto", 2),
+    ("block: CLI --delete-branch", CLI + " -d", 2),
+    ("block: CLI number 0", CLI.replace(" 15 ", " 0 "), 2),
+    ("block: API other repo", API.replace(R, "other/repo"), 2),
+    ("block: API --hostname", "gh --hostname evil.example " + API[3:], 2),
+    ("block: API extra -H", API + " -H Accept:x", 2),
+    ("block: API extra --jq", API + " --jq .sha", 2),
+    ("block: API typed -F fields", API.replace("-f ", "-F "), 2),
+    ("block: API squash", API.replace("merge_method=merge", "merge_method=squash"), 2),
+    ("block: API without sha", "gh api -X PUT repos/%s/pulls/15/merge -f merge_method=merge" % R, 2),
+    ("block: API extra field", API + " -f commit_title=x", 2),
+    ("block: API --input", "gh api -X PUT repos/%s/pulls/15/merge --input b.json" % R, 2),
+    ("block: API POST", API.replace("PUT", "POST"), 2),
+    ("block: API --method=PUT", API.replace("-X PUT", "--method=PUT"), 2),
+    ("block: API other endpoint", API.replace("/pulls/15/merge", "/merges"), 2),
+    ("block: API leading slash", API.replace(" repos/", " /repos/"), 2),
     ("block: gh pr close still", "gh pr close 15", 2),
     ("block: gh pr review approve still", "gh pr review 15 --approve", 2),
     ("block: git push to main still", "git push origin main", 2),
 ]:
     check("merge on: " + label, run_with_config(MERGE_ON, sh(cmd), TMP_MAIN), want)
-check("merge off (default): pinned gh pr merge is blocked",
-      run_with_config({"protected_branches": ["main"]}, sh("gh pr merge 15 --merge --match-head-commit " + SHA), TMP_MAIN), 2)
-check("merge off (default): pinned gh api merge is blocked",
-      run_with_config({"protected_branches": ["main"]}, sh("gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA), TMP_MAIN), 2)
-check("bad config: claude_merges_prs as a string keeps merges blocked",
-      run_with_config({"protected_branches": ["main"], "claude_merges_prs": "true"}, sh("gh pr merge 15 --merge --match-head-commit " + SHA), TMP_MAIN), 2)
+for label, cfg in [
+    ("default (no merge keys)", {"protected_branches": ["main"]}),
+    ("claude_merges_prs as a string", {"protected_branches": ["main"], "claude_merges_prs": "true", "merge_repo": R}),
+    ("merge_repo missing", {"protected_branches": ["main"], "claude_merges_prs": True}),
+    ("merge_repo malformed", {"protected_branches": ["main"], "claude_merges_prs": True, "merge_repo": "x"}),
+]:
+    check("merge off, %s: CLI blocked" % label, run_with_config(cfg, sh(CLI), TMP_MAIN), 2)
+    check("merge off, %s: API blocked" % label, run_with_config(cfg, sh(API), TMP_MAIN), 2)
+# the real project config enables exactly this repository; settings.json does not pre-allow merges
+with open(os.path.join(HERE, "guard_config.json"), encoding="utf-8") as _f:
+    _real = json.load(_f)
+check("project config: merge_repo is this repository", _real.get("merge_repo"), R)
+with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as _f:
+    check("project config: settings.json does not auto-allow gh pr merge", "gh pr merge" in _f.read(), False)
+
+# an internal error on a merge-like command fails CLOSED; other internal errors still fail open (Codex OPS-002-A1 #2)
+check("fail closed: unparsable merge-like command", run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["gh", "pr", "merge", "1"]}}, TMP_MAIN), 2)
+check("fail open: unparsable other command", run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["git", "status"]}}, TMP_MAIN), 0)
 
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)

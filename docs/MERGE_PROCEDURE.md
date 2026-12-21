@@ -8,7 +8,7 @@
 - マージ担当: **Claude**（PR ごとに持ち主の言葉をもらわなくてよい）
 - 持ち主の言葉と日付: Ryota 2026-12-21「毎回まかせたいのでルールを変えるPRを作って」（その前は持ち主がマージ担当。2026-12-20「anchorage-smash-studio のように Codex や Grok でもレビューするようにハーネス体制を組んでください」）
 - GitHub の自動マージ（auto-merge）・`--admin`（ルールを飛ばす）・squash・rebase は使わない。マージは下の手順 4 の決まった形だけ。`.claude/hooks/guard.py` もこの形以外を止める（`guard_config.json` の `claude_merges_prs`）。
-- **持ち主の確認が要る PR（Claude だけではマージしない）**: Claude の権限を広げる変更（`.claude/settings.json` の allow を増やす・deny や ask を減らす、`guard.py`・`guard_config.json` の止める範囲を狭める、`scripts/run-*.ps1` のモデル・サンドボックス・MCP の固定をゆるめる）。この PR には、その変更を頼んだ持ち主の言葉（日付つき）を書き、マージの前に持ち主に確かめる。
+- **持ち主の確認が要る PR（Claude だけではマージしない）**: Claude の権限を広げる PR（`.claude/`・`scripts/run-*.ps1`・`guard_config.json` を変えて、Claude ができることを増やす・止める範囲を狭める変更）は、マージの前に持ち主の明示の言葉をもらう（`docs/MERGE_PROCEDURE.md`「持ち主の確認が要る PR」）。例: `.claude/settings.json` の allow を増やす・deny や ask を減らす、`guard.py`・`guard_config.json` の止める範囲を狭める、`scripts/run-*.ps1` のモデル・サンドボックス・MCP の固定をゆるめる。この PR には、その変更を頼んだ持ち主の言葉（日付つき）を書き、マージの前に、マージする先頭の SHA を示して持ち主に確かめ、その言葉も PR に残す（OPS-002 自身も同じ）。
 - この許可に**含まれないもの**: 本番への反映（`wrangler deploy`・本番 D1・secret）、受け入れフラグを立てること、`main` への直接 push、force push、PR のクローズ・承認。
 - レビュー役: Codex。PC では `/team-cycle <ID>`（`scripts/run-codex-review.ps1`）、それ以外では PR に `@codex review` とコメントして頼む。
 - レビュー役が使えないときの代役: 持ち主が決めた別の AI。記録に「代役」と書く。Grok は要約しか読まないので、差分のレビューの代役にしない。
@@ -42,11 +42,11 @@
 
 - マージコミットでマージする（squash・rebase は使わない）。
 - 先頭の SHA を指定する。決まった形は次の 2 つだけ（どちらも、その SHA が PR の先頭でなければ GitHub が断る）:
-  - PC: `gh pr merge <番号> --merge --match-head-commit <先頭の SHA>`
-  - クラウド（`gh pr` が使えないところ）: `gh api -X PUT repos/yamuay/anchorage-line-crm/pulls/<番号>/merge -f merge_method=merge -f sha=<先頭の SHA>`
-- **マージしてよいのは、先頭の SHA が次のどちらかのとき:**
-  1. Codex が先頭の SHA（またはそこまでの差分のパッチ）をレビューして PASS（P0・P1 が残っていない）
-  2. Codex が PASS したあとのコミットが、文書と記録だけ（`*.md`・`review_feedback/`・`progress.md`）を変えている。コード・テスト・`.claude/`・`scripts/`・`.github/`・`migrations/`・`package*.json`・`wrangler.toml` を 1 つでも変えていたら、マージせずに手順 2 へ戻り、その差分をレビューに通す
+  - PC: `gh pr merge <番号> --repo yamuay/anchorage-line-crm --merge --match-head-commit <SHA>`（settings の allow には入れないので、PC では毎回たずねられる）
+  - クラウド（`gh pr` が使えないところ）: `gh api -X PUT repos/yamuay/anchorage-line-crm/pulls/<番号>/merge -f merge_method=merge -f sha=<SHA>`
+  - 引数の順番・書き方も、このとおり（guard はこの形のトークンの並びだけを通す。ほかのリポジトリ・オプション・`-F` は止める）
+- **マージしてよいのは、Codex が、いまの先頭の SHA そのもの（またはそこまでの差分のパッチ）をレビューして PASS（P0・P1 が残っていない）のときだけ。** PASS のあとに 1 つでもコミットが増えたら（文書や記録だけでも）、マージせずに手順 2 へ戻り、増えた差分をレビューに通す（Codex OPS-002-A1 指摘3）。
+- レビューの記録（`review_feedback/<ID>_A<n>_summary.md`）に、PR の番号・ベース・レビューした先頭の SHA を書き、マージで指定する SHA と同じことを確かめる
 - CI が先頭の SHA で成功していること（手順 1 の 2）を、マージの直前にもう一度確かめる。
 - マージしたあと、作業ブランチは消さない（持ち主が GitHub の画面で消してよい）。
 - 保護ブランチへ直接 push しない。必ず PR を通す。
