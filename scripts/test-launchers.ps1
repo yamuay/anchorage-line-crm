@@ -65,6 +65,21 @@ Check 'invalid TOML stops the launch' (Throws { Names "[mcp_servers.x`n" }) 'yes
 Check 'wrong mcp_servers shape stops the launch' (Throws { Names "mcp_servers = 3`n" }) 'yes'
 Check 'case variant end-to-end is disabled' ((Get-CodexMcpDisableArgs @((Names "[mcp_servers.roblox_studio]`ncommand=`"a`"`n") -split ',') $project) -join ' ') '-c mcp_servers.roblox_studio.enabled=false'
 
+# --- several configs are flattened into one list (OPS-001-A2 regression: two servers became 'a b')
+function WriteToml([string]$toml) {
+  $f = Join-Path $tmp ([guid]::NewGuid().ToString('N') + '.toml')
+  [IO.File]::WriteAllText($f, $toml, (New-Object Text.UTF8Encoding($false)))
+  return $f
+}
+$u = WriteToml "[mcp_servers.node_repl]`ncommand=`"a`"`n[mcp_servers.playwright]`ncommand=`"b`"`n"
+$p = WriteToml "# comments only`n"
+$p2 = WriteToml "[mcp_servers.extra]`ncommand=`"c`"`n"
+$flat = Get-CodexMcpServerNamesFromConfigs @($u, $p, (Join-Path $tmp 'missing.toml')) $PSScriptRoot
+Check 'two user servers stay two names' (($flat | ForEach-Object { $_ }) -join ',') 'node_repl,playwright'
+Check 'flattened list has 2 entries' $flat.Count '2'
+Check 'user + project servers are all disabled' ((Get-CodexMcpDisableArgs (Get-CodexMcpServerNamesFromConfigs @($u, $p2) $PSScriptRoot) @()) -join ' ') '-c mcp_servers.node_repl.enabled=false -c mcp_servers.playwright.enabled=false -c mcp_servers.extra.enabled=false'
+Check 'comment-only and missing configs give no names' ((Get-CodexMcpServerNamesFromConfigs @($p, (Join-Path $tmp 'missing.toml')) $PSScriptRoot).Count) '0'
+
 # --- reservations and paths
 $r = Join-Path $tmp 'X-A1.reserved'
 New-ExclusiveFile $r ([byte[]](65))

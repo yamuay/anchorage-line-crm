@@ -61,11 +61,8 @@ $projectServers = @()  # this project gives Codex no MCP servers
 $userConfig = Join-Path $env:USERPROFILE '.codex\config.toml'
 # Codex OPS-001-A1 finding 4: MCP servers defined in the project's own .codex/config.toml are switched off
 # too (Claude can edit that file), so no MCP server from either config is reachable in a review run.
-$names = @()
-foreach ($cfg in @($userConfig, (Join-Path $repo '.codex\config.toml'))) {
-  if (Test-Path -LiteralPath $cfg) { $names += @(Read-CodexMcpServerNames $cfg $PSScriptRoot) }
-}
-$disable = Get-CodexMcpDisableArgs @($names) $projectServers  # duplicates are harmless; no case-folding dedupe
+$names = Get-CodexMcpServerNamesFromConfigs @($userConfig, (Join-Path $repo '.codex\config.toml')) $PSScriptRoot
+$disable = Get-CodexMcpDisableArgs $names $projectServers  # duplicates are harmless; no case-folding dedupe
 
 # controlled child environment
 Remove-Item Env:CODEX_HOME -ErrorAction SilentlyContinue

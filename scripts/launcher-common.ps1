@@ -70,6 +70,19 @@ function Read-CodexMcpServerNames([string]$configPath, [string]$scriptRoot) {
   return , @($parsed | ForEach-Object { $_ })
 }
 
+# Server names from several Codex configs (missing files skipped), as ONE flat string list.
+# Read-CodexMcpServerNames returns its array wrapped (`, @(...)`), so `+= @(...)` would nest it and
+# Get-CodexMcpDisableArgs would see 'a b' as one name (OPS-001-A2 launch stopped on this).
+function Get-CodexMcpServerNamesFromConfigs([string[]]$configPaths, [string]$scriptRoot) {
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($cfg in $configPaths) {
+    if ($cfg -and (Test-Path -LiteralPath $cfg)) {
+      foreach ($n in @(Read-CodexMcpServerNames $cfg $scriptRoot)) { foreach ($x in @($n)) { $out.Add([string]$x) } }
+    }
+  }
+  return , $out.ToArray()
+}
+
 # `-c mcp_servers.<name>.enabled=false` for every server that is not one of the project servers.
 # TOML keys are case-sensitive, so the comparison is too (-cnotcontains): a user-level server named
 # `roblox_studio` or `BLENDER` is a different server and is switched off (PR #3 review follow-up).
