@@ -9,5 +9,5 @@
 
 | # | 重さ | 場所 | 指摘 | 対応（別の PR。レビューは次の往復で） |
 |---|---|---|---|---|
-| 1 | P2 | `guard.py` の `block()` | stderr への書き込みに失敗すると exit 2 に届かない | 書き込みを失敗してよい扱いにして、必ず `SystemExit(2)` を出す。stderr を閉じて確かめるテストを足した（直す前の guard は、この条件で exit 0 になることを確かめた） |
+| 1 | P2 | `guard.py` の `block()` | stderr への書き込みに失敗すると exit 2 に届かない | 書き込みを「できれば出す」扱いにし、書き込みで通常の例外（Exception）が出ても `SystemExit(2)` を出す（KeyboardInterrupt などの BaseException や、終了時の flush の失敗は範囲の外。OPS-002-A6 で書き足した）。stderr を閉じて確かめるテストを足した（直す前の guard は、この条件で exit 0 になることを確かめた） |
 | 2 | P2 | `guard.py` の説明文 | 「内部エラーはすべて exit 0」のままで、今の動きと合わない | 3 つの場合（読み込み失敗は止める、merge を含む要求のエラーは止める、ほかは通す）と `onFailure` を書いた |

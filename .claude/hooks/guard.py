@@ -27,10 +27,13 @@ Enforces in code what CLAUDE.md / AGENTS.md state in prose:
      names, Start-Process / Invoke-Command / aliases / eval with a protected tool,
      powershell -EncodedCommand) are refused.
 
-Exit code 2 = block; the stderr text is shown to Claude.
-Internal errors: a stdin read failure blocks; an unreadable or wrong-shaped payload, or an
+Exit code 2 = block; the stderr text, when it can be written (best effort), is shown to Claude.
+block() raises SystemExit(2) after ordinary (Exception) failures of that message; a
+BaseException such as KeyboardInterrupt, or a stream flush failure at interpreter shutdown,
+can still end the process with another status (Codex OPS-002-A6).
+Internal errors caught by main(): a stdin read failure blocks; an unreadable or wrong-shaped payload, or an
 error while checking a shell request, blocks when the request mentions "merge" (or holds a
-\\u escape); any other internal error fails OPEN (exit 0) so a broken hook never bricks a
+\\u escape); any other error caught there fails OPEN (exit 0) so a broken hook never bricks a
 session. A hook that cannot start or times out blocks through settings.json `onFailure`.
 settings.json `permissions.deny` is the second layer. It is a text check, not a sandbox:
 a fence against accidental mistakes, not a security boundary.
@@ -129,7 +132,7 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 
 
 def block(msg: str) -> None:
-    try:  # the message is best effort; exit 2 must happen even if stderr is broken (Codex OPS-002-A5 #1)
+    try:  # the message is best effort; exit 2 even when writing it raises an Exception (Codex OPS-002-A5 #1, A6)
         sys.stderr.write(msg.rstrip() + "\n")
         sys.stderr.flush()
     except Exception:
