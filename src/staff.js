@@ -94,6 +94,7 @@ export async function login(req, env, db, now) {
   }
   let me = null, ok = false;
   try { me = await authenticate(req, env, db); ok = true; }
+  catch (e) { console.error('login check unavailable', e?.message || e); } // スタッフの照合で D1 が失敗したときも 503 にする（A6 指摘1）
   finally {
     // 正しかったとき、または確かめる途中でエラーになったときは枠を返す（まちがいとして数えない。Codex A3 指摘3）。
     // 返す書き込みが失敗しても、やり直さない（ほかの人の枠を消さないため）。残った分は 15 分で消える
@@ -101,7 +102,7 @@ export async function login(req, env, db, now) {
       try { await db.prepare(RELEASE).bind(key, slot.first_at).run(); } catch (e) { console.error('login limit release failed', e?.message || e); } // A4 指摘2
     }
   }
-  return { me };
+  return ok ? { me } : { unavailable: true };
 }
 
 // 期限の切れた記録と、使い終わった枠（count 0）を消す（cron から呼ぶ）

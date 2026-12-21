@@ -181,9 +181,14 @@ test('ログインを10回まちがえた接続元は15分ログインできな�
   e.db = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); } }) } : real.prepare(sql)) };
   const down = await handleAdmin(new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa('a:o:w')}`, 'cf-connecting-ip': '198.51.100.8' } }), s.env, e, s.line);
   assert.equal(down.status, 503); assert.equal(down.headers.get('retry-after'), '60');
+  // 枠を取ったあと、スタッフの照合で D1 が失敗しても 503（A6 指摘1）
+  const e2 = s.fresh(), real2 = e2.db;
+  e2.db = { prepare: (sql) => (/FROM staff/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); } }) } : real2.prepare(sql)) };
+  const down2 = await handleAdmin(new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa('staff01:pw')}`, 'cf-connecting-ip': '198.51.100.9' } }), s.env, e2, s.line);
+  assert.equal(down2.status, 503); assert.equal(down2.headers.get('retry-after'), '60');
 });
 
-test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまとめる／D1 の障害でも入れる／多くの所からの攻撃では新しい接続元を断る（STEP-003 A1 の指摘）', async () => {
+test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまとめる／D1 の障害中は確かめずに断る（A5 で変更）／多くの所からの攻撃では新しい接続元を断る（STEP-003 A1 の指摘）', async () => {
   const { login, clientKey, cleanLoginFailures, LOGIN_LIMIT } = await import('../src/staff.js');
   const s = setup(1);
   const rq = (auth, ip) => new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa(auth)}`, ...(ip ? { 'cf-connecting-ip': ip } : {}) } });
@@ -215,7 +220,7 @@ test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまと�
   assert.equal((await login(rq('a:o:w', '192.0.2.9'), s.env, s.env.DB, s.now)).me.role, 'owner');
 });
 
-test('ログイン制限：上限ちょうどで同時に来ても超えない／新しい接続元の上限も同時に超えない／書き込みの失敗でも入れる／成功は枠を返す（STEP-003 A2 の指摘）', async () => {
+test('ログイン制限：上限ちょうどで同時に来ても超えない／新しい接続元の上限も同時に超えない／書き込みの失敗では確かめずに断る（A5 で変更）／成功は枠を返す（STEP-003 A2 の指摘）', async () => {
   const { login, LOGIN_LIMIT } = await import('../src/staff.js');
   const s = setup(1);
   const rq = (auth, ip) => new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa(auth)}`, 'cf-connecting-ip': ip } });
@@ -262,7 +267,7 @@ test('ログイン制限：上限ちょうどで同時に来ても超えない�
   // 確かめる途中でエラーになったら、枠を返す（まちがいとして数えない。A3 指摘3）
   s.exec("DELETE FROM login_failures");
   const boom = { prepare: (sql) => (/FROM staff/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('staff lookup failed'); } }) } : s.env.DB.prepare(sql)) };
-  await assert.rejects(login(rq('staff01:pw', '198.51.100.4'), s.env, boom, s.now));
+  assert.deepEqual(await login(rq('staff01:pw', '198.51.100.4'), s.env, boom, s.now), { unavailable: true }); // 503 になる（A6 指摘1）
   assert.equal(s.q("SELECT count FROM login_failures WHERE ip='198.51.100.4'")[0].count, 0);
   // 読めるが書けないとき（無料枠の書き込みを使い切ったときなど）も、確かめずに断る（A5 指摘1）
   const ro = { prepare: (sql) => (/INSERT INTO login_failures|UPDATE login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('write failed'); }, run: async () => { throw new Error('write failed'); } }) } : s.env.DB.prepare(sql)) };
