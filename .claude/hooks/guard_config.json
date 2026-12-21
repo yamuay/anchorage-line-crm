@@ -15,5 +15,6 @@
   "launcher_only_tools": {
     "codex": "scripts/run-codex-review.ps1 から起動する（読み取り専用・モデル固定・リポジトリの外に結果を書く）。PR では @codex review コメントでもよい",
     "grok": "scripts/run-grok-critique.ps1 から起動する（# SANITIZED SUMMARY の要約だけ。コード・お客様の情報・秘密情報は渡さない）"
-  }
+  },
+  "claude_merges_prs": true
 }

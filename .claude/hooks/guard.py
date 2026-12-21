@@ -13,7 +13,9 @@ Enforces in code what CLAUDE.md / AGENTS.md state in prose:
   3. The acceptance flag (config `acceptance`, e.g. "passes": true in feature_list.json) cannot
      be set by Claude: only the human may, after the real acceptance test. Shell writes to that
      file are refused too.
-  4. git and gh are ALLOWLISTS: read-only commands (status/diff/log/show/..., gh pr view/list/...)
+  4. git and gh are ALLOWLISTS (with config `claude_merges_prs`, also a PR merge in one pinned
+     form: `gh pr merge <n> --merge --match-head-commit <sha>` or
+     `gh api -X PUT repos/<o>/<r>/pulls/<n>/merge -f merge_method=merge -f sha=<sha>`): read-only commands (status/diff/log/show/..., gh pr view/list/...)
      plus, on a work branch of this worktree, branch creation, switching to an existing work
      branch with a clean tree, fetch from the remote, merging a branch into the current work
      branch, add, commit, push of the current branch and gh pr create/edit/comment.
@@ -51,6 +53,9 @@ DEFAULT_CONFIG = {
         "codex": "Use the reviewed launcher scripts/run-codex-review.ps1.",
         "grok": "Use the reviewed launcher scripts/run-grok-critique.ps1.",
     },
+    # true: Claude may merge a PR, only in the pinned form (merge commit + reviewed head SHA).
+    # Off unless the owner turns it on in guard_config.json (anchorage-line-crm OPS-002)
+    "claude_merges_prs": False,
 }
 
 
@@ -88,6 +93,8 @@ def _valid(key: str, value) -> bool:
                                          for k in ("list_key", "id_key", "flag_key")))
     if key == "launcher_only_tools":
         return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+    if key == "claude_merges_prs":
+        return isinstance(value, bool)
     return False
 
 
@@ -105,6 +112,7 @@ ACC_FILE = _norm_rel(ACCEPTANCE.get("file") or "") if ACCEPTANCE else ""
 ACC_LIST = (ACCEPTANCE or {}).get("list_key") or "items"
 ACC_ID = (ACCEPTANCE or {}).get("id_key") or "id"
 ACC_FLAG = (ACCEPTANCE or {}).get("flag_key") or "passes"
+CLAUDE_MERGES = CONFIG.get("claude_merges_prs") is True
 LAUNCHER_ONLY = {str(k).lower(): str(v) for k, v in (CONFIG.get("launcher_only_tools") or {}).items()
                  if re.fullmatch(r"[A-Za-z0-9_-]+", str(k))}
 
@@ -868,6 +876,9 @@ def check_gh(args: list[str]) -> None:
         return
     if (len(words) <= 1 and (words[:1] or [""])[0] in GH_SINGLE_READONLY) or tuple(words[:2]) in GH_READONLY:
         return
+    if CLAUDE_MERGES and words[:2] == ["pr", "merge"]:
+        check_gh_pr_merge(args)
+        return
     if tuple(words[:2]) in GH_FEATURE_WRITES:
         # Claude opens/updates PRs and comments (e.g. "@codex review");
         # merge, close, review approval, ready-for-review and releases stay human-only
@@ -882,6 +893,41 @@ def check_gh(args: list[str]) -> None:
           % (" ".join(words[:2]), RULES_DOC))
 
 
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def check_gh_pr_merge(args: list[str]) -> None:
+    """Only `gh [-R o/r] pr merge <number> --merge --match-head-commit <40-hex sha>`.
+    No squash/rebase, --admin (skips rules), --auto, --delete-branch, subject/body or other flags."""
+    pos, merge, sha, bad, i = [], False, None, [], 0
+    while i < len(args):
+        t = args[i]
+        if t in ("-R", "--repo"):
+            i += 2
+            continue
+        if t.startswith("--repo="):
+            pass
+        elif t in ("--merge", "-m"):
+            merge = True
+        elif t == "--match-head-commit":
+            sha = args[i + 1] if i + 1 < len(args) else ""
+            i += 2
+            continue
+        elif t.startswith("--match-head-commit="):
+            sha = t.split("=", 1)[1]
+        elif t.startswith("-"):
+            bad.append(t)
+        else:
+            pos.append(t)
+        i += 1
+    if bad or not merge or not (sha and SHA_RE.fullmatch(sha)) or len(pos) != 3 \
+            or [p.lower() for p in pos[:2]] != ["pr", "merge"] or not pos[2].isdigit():
+        block("BLOCKED: PR merge must be exactly `gh pr merge <number> --merge "
+              "--match-head-commit <reviewed 40-hex sha>` (%s; see docs/MERGE_PROCEDURE.md). "
+              "Squash, rebase, --admin, --auto and --delete-branch are not allowed."
+              % (", ".join(bad) or "missing --merge, sha or number"))
+
+
 GH_API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "--cache",
                       "--hostname", "-p", "--preview"}
 GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
@@ -891,6 +937,7 @@ def check_gh_api(toks: list[str]) -> None:
     """`gh api` is read-only here: effective method must be GET/HEAD. gh switches to POST
     when any -f/-F/--field/--raw-field/--input is given, and GraphQL is always POST."""
     method, has_body, endpoint, i = None, False, None, 0
+    fields, raw_input = [], False
     while i < len(toks):
         t = toks[i]
         if t in ("-X", "--method"):
@@ -903,10 +950,18 @@ def check_gh_api(toks: list[str]) -> None:
             method = t[2:]
         elif t in GH_API_BODY_FLAGS:
             has_body = True
+            if t == "--input":
+                raw_input = True
+            else:
+                fields.append(toks[i + 1] if i + 1 < len(toks) else "")
             i += 2
             continue
         elif t.startswith(("--field=", "--raw-field=", "--input=")) or re.fullmatch(r"-[fF].+", t):
             has_body = True
+            if t.startswith("--input="):
+                raw_input = True
+            else:
+                fields.append(t.split("=", 1)[1] if t.startswith("--") else t[2:])
         elif t in GH_API_VALUE_FLAGS:
             i += 2
             continue
@@ -914,6 +969,14 @@ def check_gh_api(toks: list[str]) -> None:
             endpoint = t
         i += 1
     effective = (method or ("POST" if has_body else "GET")).upper()
+    if CLAUDE_MERGES and effective == "PUT" and not raw_input and \
+            re.fullmatch(r"repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/\d+/merge", (endpoint or "").strip("/")):
+        kv = dict(f.split("=", 1) for f in fields if "=" in f)
+        if len(kv) == len(fields) == 2 and kv.get("merge_method") == "merge" \
+                and SHA_RE.fullmatch(kv.get("sha", "")):
+            return
+        block("BLOCKED: PR merge through `gh api` must send exactly -f merge_method=merge "
+              "-f sha=<reviewed 40-hex sha> (see docs/MERGE_PROCEDURE.md).")
     if effective not in ("GET", "HEAD") or (endpoint or "").lower().strip("/") == "graphql":
         block(
             "BLOCKED: 'gh api' call that is not a plain read (effective method %s%s). GitHub "

@@ -72,7 +72,7 @@ Webhookは1チャネルに1つなので、本番と並行運用はできませ�
 
 ## 開発の進め方（AI のレビュー体制）
 anchorage-smash-studio と同じ体制です（2026-12-20 導入）。くわしくは `CLAUDE.md`・`AGENTS.md`・`docs/MERGE_PROCEDURE.md`。
-- **Claude** が作業ブランチで実装し、PR を出す。`main` への直接 push・マージ・本番への反映はしない。push とマージは `.claude/hooks/guard.py` が止め、deploy・本番 D1・secret・本番 LINE を触るスクリプトは `.claude/settings.json` の ask で毎回たずねる。どちらも「うっかり」を止める柵なので、`main` のブランチ保護（GitHub の設定）を重ねる。
+- **Claude** が作業ブランチで実装し、PR を出し、Codex の PASS と CI の成功を確かめてからマージする（2026-12-21 から）。`main` への直接 push と本番への反映はしない。`main` への push と決まった形以外のマージは `.claude/hooks/guard.py` が止め、deploy・本番 D1・secret・本番 LINE を触るスクリプトは `.claude/settings.json` の ask で毎回たずねる。どちらも「うっかり」を止める柵なので、`main` のブランチ保護（GitHub の設定）を重ねる。
 - **Codex** が差分を読み取り専用でレビューする。PC では `/team-cycle <作業ID>`（`scripts/run-codex-review.ps1`）、クラウドでは PR に `@codex review` とコメント。
 - **Grok** は大きな企画のときだけ、伏せた要約（コード・お客様の情報なし）を批評する（`/concept-brief` → `scripts/run-grok-critique.ps1`）。
-- **Ryota** がマージ、本番への反映、LINE での受け入れを決める。
+- **Ryota** が範囲、本番への反映、LINE での受け入れ、Claude の権限を広げる変更を決める。

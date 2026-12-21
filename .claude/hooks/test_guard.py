@@ -637,5 +637,41 @@ check("bad config: frozen_files as a string is ignored, other entries kept",
 check("bad config: acceptance as a string does not crash",
       run_with_config({"acceptance": "feature_list.json"}, sh("git status --short"), TMP_MAIN), 0)
 
+
+# --- OPS-002 (owner 2026-12-21: "毎回まかせたいのでルールを変えるPRを作って"): with
+# claude_merges_prs, a PR merge in one pinned form only (merge commit + reviewed head SHA)
+SHA = "0123456789abcdef0123456789abcdef01234567"
+MERGE_ON = {"protected_branches": ["main"], "claude_merges_prs": True}
+for label, cmd, want in [
+    ("allow: gh pr merge pinned", "gh pr merge 15 --merge --match-head-commit " + SHA, 0),
+    ("allow: gh pr merge pinned, = form, -R", "gh -R o/r pr merge 15 --merge --match-head-commit=" + SHA, 0),
+    ("allow: gh api PUT merge pinned", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA, 0),
+    ("allow: gh api PUT merge, -F and --method=", "gh api --method=PUT repos/o/r/pulls/15/merge -F merge_method=merge --field sha=" + SHA, 0),
+    ("block: gh pr merge without sha", "gh pr merge 15 --merge", 2),
+    ("block: gh pr merge short sha", "gh pr merge 15 --merge --match-head-commit abc123", 2),
+    ("block: gh pr merge squash", "gh pr merge 15 --squash --match-head-commit " + SHA, 2),
+    ("block: gh pr merge rebase", "gh pr merge 15 --rebase --match-head-commit " + SHA, 2),
+    ("block: gh pr merge --admin", "gh pr merge 15 --merge --admin --match-head-commit " + SHA, 2),
+    ("block: gh pr merge --auto", "gh pr merge 15 --merge --auto --match-head-commit " + SHA, 2),
+    ("block: gh pr merge --delete-branch", "gh pr merge 15 --merge -d --match-head-commit " + SHA, 2),
+    ("block: gh pr merge no number", "gh pr merge --merge --match-head-commit " + SHA, 2),
+    ("block: gh api PUT merge squash", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=squash -f sha=" + SHA, 2),
+    ("block: gh api PUT merge without sha", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge", 2),
+    ("block: gh api PUT merge extra field", "gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA + " -f commit_title=x", 2),
+    ("block: gh api PUT merge --input", "gh api -X PUT repos/o/r/pulls/15/merge --input body.json", 2),
+    ("block: gh api POST merge", "gh api -X POST repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA, 2),
+    ("block: gh api PUT other endpoint", "gh api -X PUT repos/o/r/contents/a -f merge_method=merge -f sha=" + SHA, 2),
+    ("block: gh pr close still", "gh pr close 15", 2),
+    ("block: gh pr review approve still", "gh pr review 15 --approve", 2),
+    ("block: git push to main still", "git push origin main", 2),
+]:
+    check("merge on: " + label, run_with_config(MERGE_ON, sh(cmd), TMP_MAIN), want)
+check("merge off (default): pinned gh pr merge is blocked",
+      run_with_config({"protected_branches": ["main"]}, sh("gh pr merge 15 --merge --match-head-commit " + SHA), TMP_MAIN), 2)
+check("merge off (default): pinned gh api merge is blocked",
+      run_with_config({"protected_branches": ["main"]}, sh("gh api -X PUT repos/o/r/pulls/15/merge -f merge_method=merge -f sha=" + SHA), TMP_MAIN), 2)
+check("bad config: claude_merges_prs as a string keeps merges blocked",
+      run_with_config({"protected_branches": ["main"], "claude_merges_prs": "true"}, sh("gh pr merge 15 --merge --match-head-commit " + SHA), TMP_MAIN), 2)
+
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)
