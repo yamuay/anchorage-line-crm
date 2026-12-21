@@ -25,7 +25,8 @@ export async function authenticate(req, env, db) {
 //   記録の無い接続元はパスワードを確かめずに断る。解除は cron で期限切れが消えるのを待つか、
 //   Cloudflare の D1 の画面で DELETE FROM login_failures を実行する（docs/cutover-guide.md）
 // - IPv6 は /64 ごとにまとめ、IPv4 を IPv6 で書いた形（::ffff:a.b.c.d）は IPv4 として扱う
-// - D1 が読み書きできないときは、制限なしでパスワードの確認だけ行う（ログに出す）
+// - D1 が読み書きできないときは、パスワードを確かめずに「しばらく待って」と返す（制限が効かないまま確かめない。
+//   管理画面の中身も D1 を使うので、入れても使えない。Codex A5 指摘1）
 export const LOGIN_LIMIT = { max: 10, windowMs: 15 * 60e3, maxKeys: 30 };
 
 const v4 = (s) => { const p = s.split('.'); return p.length === 4 && p.every((x) => /^\d{1,3}$/.test(x) && +x <= 255) ? p.map(Number) : null; };
@@ -68,7 +69,8 @@ const RESERVE = `INSERT INTO login_failures (ip, count, first_at)
 const RELEASE = 'UPDATE login_failures SET count = count - 1 WHERE ip = ? AND first_at = ? AND count > 0';
 const READ = 'SELECT count, first_at FROM login_failures WHERE ip=?';
 
-// 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない
+// 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない／
+// { unavailable: true } D1 が使えないので確かめていない（503 にする）
 // D1 の書き込みは、パスワードを確かめるたびに表の行を 2 回（枠を取る・返す）。新しい回を始めるときは索引も書き、
 // cron の掃除でも消した行の分だけ書く。管理画面の 1 ページで 1 回確かめるので、1 日に数百ページなら
 // 千〜数千行ほどの見込み（無料枠は 1 日 10 万行。実際の数は Cloudflare の D1 の画面の rows written で確かめる）
@@ -85,7 +87,7 @@ export async function login(req, env, db, now) {
     slot = await db.prepare(RESERVE).bind(key, now, windowMs, maxKeys, max).first();
   } catch (e) {
     console.error('login limit unavailable', e?.message || e);
-    return { me: await authenticate(req, env, db) };
+    return { unavailable: true };
   }
   if (!slot) { // 断った（上限に達した接続元か、多くの所からの攻撃）。読み直しが失敗しても断ったまま（Codex A4 指摘1）
     try { return lockedRow(await db.prepare(READ).bind(key).first()) || { locked: windowMs }; } catch { return { locked: windowMs }; }

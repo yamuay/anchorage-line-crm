@@ -176,6 +176,11 @@ test('ログインを10回まちがえた接続元は15分ログインできな�
   s.now += 15 * 60e3; // 15分たつと、また入れる
   assert.equal((await go('a:o:w')).status, 200);
   assert.equal((await go('a:wrong')).status, 401); assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.1'")[0].count, 1); // 数え直し
+  // D1 が使えないときは 503（パスワードは確かめない。A5 指摘1）
+  const e = s.fresh(), real = e.db;
+  e.db = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); } }) } : real.prepare(sql)) };
+  const down = await handleAdmin(new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa('a:o:w')}`, 'cf-connecting-ip': '198.51.100.8' } }), s.env, e, s.line);
+  assert.equal(down.status, 503); assert.equal(down.headers.get('retry-after'), '60');
 });
 
 test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまとめる／D1 の障害でも入れる／多くの所からの攻撃では新しい接続元を断る（STEP-003 A1 の指摘）', async () => {
@@ -193,10 +198,12 @@ test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまと�
   assert.equal(clientKey(rq('a:b', '::1')), '0:0:0:0::/64'); assert.equal(clientKey(rq('a:b')), 'none'); assert.equal(clientKey(rq('a:b', 'x<y')), 'none');
   assert.equal(clientKey(rq('a:b', '::ffff:192.0.2.1')), '192.0.2.1'); assert.equal(clientKey(rq('a:b', '::ffff:c000:201')), '192.0.2.1');
   for (const bad of ['999.0.0.1', '2001:db8:0:1', '2001:db8::1::2', ':::1']) assert.equal(clientKey(rq('a:b', bad)), 'none', bad);
-  // D1 が読めないときも、正しいパスワードなら入れる
-  const broken = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); }, run: async () => { throw new Error('D1 down'); } }) } : s.env.DB.prepare(sql)) };
-  assert.equal((await login(rq('a:o:w', '198.51.100.1'), s.env, broken, s.now)).me.role, 'owner');
-  assert.equal((await login(rq('a:bad', '198.51.100.1'), s.env, broken, s.now)).me, null);
+  // D1 が読めないときは、パスワードを確かめずに断る（制限が効かないまま確かめない。A5 指摘1）
+  let staffReads = 0;
+  const broken = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); }, run: async () => { throw new Error('D1 down'); } }) } : (/FROM staff/.test(sql) && staffReads++, s.env.DB.prepare(sql))) };
+  assert.deepEqual(await login(rq('a:o:w', '198.51.100.1'), s.env, broken, s.now), { unavailable: true });
+  assert.deepEqual(await login(rq('staff01:pw', '198.51.100.1'), s.env, broken, s.now), { unavailable: true });
+  assert.equal(staffReads, 0);
   // 失敗している接続元が上限に達したら、記録の無い接続元は確かめる前に断る（書き込まない）
   for (let i = 0; i < LOGIN_LIMIT.maxKeys; i++) s.exec(`INSERT INTO login_failures VALUES ('10.0.0.${i}', 1, ${s.now})`);
   const before = s.q('SELECT COUNT(*) AS n FROM login_failures')[0].n;
@@ -235,13 +242,19 @@ test('ログイン制限：上限ちょうどで同時に来ても超えない�
   // 上限に達した接続元は、その接続元の残り時間を返す
   s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.40', 10, ${s.now - 60e3})`);
   assert.equal((await login(rq('a:bad', '192.0.2.40'), s.env, s.env.DB, s.now)).locked, LOGIN_LIMIT.windowMs - 60e3);
-  // 断ったあとの読み直しが失敗しても、断ったまま（A4 指摘1）
-  s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.41', 9, ${s.now})`);
-  let reads = 0;
-  const flaky = { prepare: (sql) => (/^SELECT count, first_at/.test(sql) && ++reads === 2 ? { bind: () => ({ first: async () => { throw new Error('read failed'); } }) } : s.env.DB.prepare(sql)) };
-  s.exec("UPDATE login_failures SET count=10 WHERE ip='192.0.2.41'"); reads = 0;
-  const pre = { prepare: (sql) => (/^SELECT count, first_at/.test(sql) && ++reads === 1 ? { bind: () => ({ first: async () => ({ count: 9, first_at: s.now }) }) } : flaky.prepare(sql)) };
-  assert.equal((await login(rq('a:o:w', '192.0.2.41'), s.env, pre, s.now)).locked, LOGIN_LIMIT.windowMs);
+  // 断ったあとの読み直しが失敗しても、断ったまま（A4 指摘1）。読むたびに 1 回だけ数え、
+  // 1 回目は「残り 1 回」に見せ（実際の行は 10 なので枠は取れない）、2 回目（読み直し）で失敗させる（A5 指摘2）
+  s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.41', 10, ${s.now - 60e3})`);
+  let reads = 0, injected = false;
+  const flaky = { prepare: (sql) => {
+    if (!/^SELECT count, first_at/.test(sql)) return s.env.DB.prepare(sql);
+    const n = ++reads;
+    if (n === 1) return { bind: () => ({ first: async () => ({ count: 9, first_at: s.now }) }) };
+    if (n === 2) return { bind: () => ({ first: async () => { injected = true; throw new Error('read failed'); } }) };
+    return s.env.DB.prepare(sql);
+  } };
+  assert.equal((await login(rq('a:o:w', '192.0.2.41'), s.env, flaky, s.now)).locked, LOGIN_LIMIT.windowMs); // 実際の行なら残りは 14 分
+  assert.equal(reads, 2); assert.ok(injected);
   // 返す書き込みが同期的に失敗しても、ログインの結果は変わらない（A4 指摘2）
   s.exec("DELETE FROM login_failures");
   const nore = { prepare: (sql) => { if (/^UPDATE login_failures/.test(sql)) throw new Error('prepare failed'); return s.env.DB.prepare(sql); } };
@@ -251,10 +264,10 @@ test('ログイン制限：上限ちょうどで同時に来ても超えない�
   const boom = { prepare: (sql) => (/FROM staff/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('staff lookup failed'); } }) } : s.env.DB.prepare(sql)) };
   await assert.rejects(login(rq('staff01:pw', '198.51.100.4'), s.env, boom, s.now));
   assert.equal(s.q("SELECT count FROM login_failures WHERE ip='198.51.100.4'")[0].count, 0);
-  // 読めるが書けないとき：制限なしで確かめる（まちがいは 401、正しければ入れる）
+  // 読めるが書けないとき（無料枠の書き込みを使い切ったときなど）も、確かめずに断る（A5 指摘1）
   const ro = { prepare: (sql) => (/INSERT INTO login_failures|UPDATE login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('write failed'); }, run: async () => { throw new Error('write failed'); } }) } : s.env.DB.prepare(sql)) };
-  assert.equal((await login(rq('a:bad', '198.51.100.3'), s.env, ro, s.now)).me, null);
-  assert.equal((await login(rq('a:o:w', '198.51.100.3'), s.env, ro, s.now)).me.role, 'owner');
+  assert.deepEqual(await login(rq('a:bad', '198.51.100.3'), s.env, ro, s.now), { unavailable: true });
+  assert.deepEqual(await login(rq('a:o:w', '198.51.100.3'), s.env, ro, s.now), { unavailable: true });
   // 正しいログインは枠を返す（数は増えない）。掃除で count 0 の行は消える
   s.exec('DELETE FROM login_failures');
   await login(rq('a:bad', '198.51.100.9'), s.env, s.env.DB, s.now);

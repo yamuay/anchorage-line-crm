@@ -42,6 +42,7 @@ export async function handleAdmin(req, env, engine, line) {
   const db = engine.db;
   const auth = await login(req, env, db, engine.now());
   if (auth.locked) return new Response(`ログインの失敗が続いたため、${Math.ceil(auth.locked / 60e3)}分ほどログインできません。`, { status: 429, headers: { 'retry-after': String(Math.ceil(auth.locked / 1000)), 'content-type': 'text/plain; charset=utf-8' } });
+  if (auth.unavailable) return new Response('ただいま管理画面を使えません。しばらくしてからもう一度お試しください。', { status: 503, headers: { 'retry-after': '60', 'content-type': 'text/plain; charset=utf-8' } });
   const me = auth.me;
   // realm は半角しか使えない
   if (!me) return new Response('認証が必要です', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="ANCHORAGE STEP", charset="UTF-8"', 'content-type': 'text/plain; charset=utf-8' } });
