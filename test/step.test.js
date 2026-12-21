@@ -235,6 +235,17 @@ test('ログイン制限：上限ちょうどで同時に来ても超えない�
   // 上限に達した接続元は、その接続元の残り時間を返す
   s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.40', 10, ${s.now - 60e3})`);
   assert.equal((await login(rq('a:bad', '192.0.2.40'), s.env, s.env.DB, s.now)).locked, LOGIN_LIMIT.windowMs - 60e3);
+  // 断ったあとの読み直しが失敗しても、断ったまま（A4 指摘1）
+  s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.41', 9, ${s.now})`);
+  let reads = 0;
+  const flaky = { prepare: (sql) => (/^SELECT count, first_at/.test(sql) && ++reads === 2 ? { bind: () => ({ first: async () => { throw new Error('read failed'); } }) } : s.env.DB.prepare(sql)) };
+  s.exec("UPDATE login_failures SET count=10 WHERE ip='192.0.2.41'"); reads = 0;
+  const pre = { prepare: (sql) => (/^SELECT count, first_at/.test(sql) && ++reads === 1 ? { bind: () => ({ first: async () => ({ count: 9, first_at: s.now }) }) } : flaky.prepare(sql)) };
+  assert.equal((await login(rq('a:o:w', '192.0.2.41'), s.env, pre, s.now)).locked, LOGIN_LIMIT.windowMs);
+  // 返す書き込みが同期的に失敗しても、ログインの結果は変わらない（A4 指摘2）
+  s.exec("DELETE FROM login_failures");
+  const nore = { prepare: (sql) => { if (/^UPDATE login_failures/.test(sql)) throw new Error('prepare failed'); return s.env.DB.prepare(sql); } };
+  assert.equal((await login(rq('a:o:w', '198.51.100.5'), s.env, nore, s.now)).me.role, 'owner');
   // 確かめる途中でエラーになったら、枠を返す（まちがいとして数えない。A3 指摘3）
   s.exec("DELETE FROM login_failures");
   const boom = { prepare: (sql) => (/FROM staff/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('staff lookup failed'); } }) } : s.env.DB.prepare(sql)) };

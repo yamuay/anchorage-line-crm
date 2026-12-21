@@ -69,8 +69,9 @@ const RELEASE = 'UPDATE login_failures SET count = count - 1 WHERE ip = ? AND fi
 const READ = 'SELECT count, first_at FROM login_failures WHERE ip=?';
 
 // 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない
-// D1 の書き込みは、パスワードを確かめるたびに 2 回（枠を取る・返す）。管理画面の 1 ページで 1 回なので、
-// 1 日に数百ページなら数百〜千行で、無料枠（10 万行）の 1% ほど
+// D1 の書き込みは、パスワードを確かめるたびに表の行を 2 回（枠を取る・返す）。新しい回を始めるときは索引も書き、
+// cron の掃除でも消した行の分だけ書く。管理画面の 1 ページで 1 回確かめるので、1 日に数百ページなら
+// 千〜数千行ほどの見込み（無料枠は 1 日 10 万行。実際の数は Cloudflare の D1 の画面の rows written で確かめる）
 export async function login(req, env, db, now) {
   const hasAuth = (req.headers.get('authorization') || '').startsWith('Basic ');
   if (!hasAuth) return { me: null }; // ブラウザが最初に聞きに来るときは、まだ数えない
@@ -82,17 +83,21 @@ export async function login(req, env, db, now) {
     const pre = lockedRow(await db.prepare(READ).bind(key).first());
     if (pre) return pre;
     slot = await db.prepare(RESERVE).bind(key, now, windowMs, maxKeys, max).first();
-    if (!slot) return lockedRow(await db.prepare(READ).bind(key).first()) || { locked: windowMs }; // 上限に達した接続元か、多くの所からの攻撃
   } catch (e) {
     console.error('login limit unavailable', e?.message || e);
     return { me: await authenticate(req, env, db) };
+  }
+  if (!slot) { // 断った（上限に達した接続元か、多くの所からの攻撃）。読み直しが失敗しても断ったまま（Codex A4 指摘1）
+    try { return lockedRow(await db.prepare(READ).bind(key).first()) || { locked: windowMs }; } catch { return { locked: windowMs }; }
   }
   let me = null, ok = false;
   try { me = await authenticate(req, env, db); ok = true; }
   finally {
     // 正しかったとき、または確かめる途中でエラーになったときは枠を返す（まちがいとして数えない。Codex A3 指摘3）。
     // 返す書き込みが失敗しても、やり直さない（ほかの人の枠を消さないため）。残った分は 15 分で消える
-    if (me || !ok) await db.prepare(RELEASE).bind(key, slot.first_at).run().catch((e) => console.error('login limit release failed', e?.message || e));
+    if (me || !ok) {
+      try { await db.prepare(RELEASE).bind(key, slot.first_at).run(); } catch (e) { console.error('login limit release failed', e?.message || e); } // A4 指摘2
+    }
   }
   return { me };
 }
