@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch --show-current)",
+      "Bash(git rev-parse:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git switch:*)",
+      "Bash(git fetch:*)",
+      "Bash(git merge:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr edit:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr checks:*)",
+      "PowerShell(git status:*)",
+      "PowerShell(git diff:*)",
+      "PowerShell(git log:*)",
+      "PowerShell(git show:*)",
+      "PowerShell(git branch --show-current)",
+      "PowerShell(git add:*)",
+      "PowerShell(git commit:*)",
+      "PowerShell(git push:*)",
+      "PowerShell(git switch:*)",
+      "PowerShell(git fetch:*)",
+      "PowerShell(git merge:*)",
+      "PowerShell(git checkout -b:*)",
+      "PowerShell(gh pr create:*)",
+      "PowerShell(gh pr edit:*)",
+      "PowerShell(gh pr comment:*)",
+      "Bash(npm test:*)",
+      "Bash(node --test:*)",
+      "PowerShell(npm test:*)",
+      "PowerShell(node --test:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-codex-review.ps1:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-grok-critique.ps1:*)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-launchers.ps1)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-codex-review.ps1:*)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-grok-critique.ps1:*)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-launchers.ps1)"
+    ],
+    "deny": [
+      "Bash(git rebase:*)",
+      "Bash(git reset:*)",
+      "Bash(git tag:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(gh pr close:*)",
+      "Bash(gh pr review:*)",
+      "Bash(gh release:*)",
+      "PowerShell(git rebase:*)",
+      "PowerShell(git reset:*)",
+      "PowerShell(git tag:*)",
+      "PowerShell(git push --force:*)",
+      "PowerShell(git push -f:*)",
+      "PowerShell(gh pr close:*)",
+      "PowerShell(gh pr review:*)",
+      "PowerShell(gh release:*)",
+      "Read(/.env)",
+      "Read(/.env.*)",
+      "Edit(/.env)",
+      "Edit(/.env.*)",
+      "Read(/.dev.vars)",
+      "Read(/.dev.vars.*)",
+      "Edit(/.dev.vars)",
+      "Edit(/.dev.vars.*)"
+    ],
+    "ask": [
+      "Bash(npm run deploy:*)",
+      "Bash(npm run db:init:*)",
+      "Bash(npx wrangler deploy:*)",
+      "Bash(npx wrangler d1 execute:*)",
+      "Bash(npx wrangler secret:*)",
+      "Bash(npx wrangler r2 object:*)",
+      "Bash(wrangler deploy:*)",
+      "Bash(wrangler d1 execute:*)",
+      "Bash(wrangler secret:*)",
+      "Bash(wrangler r2 object:*)",
+      "Bash(node scripts/cutover.mjs:*)",
+      "Bash(node scripts/import-proline.mjs:*)",
+      "Bash(node scripts/setup-richmenus.mjs:*)",
+      "Bash(node scripts/set-default-menu.mjs:*)",
+      "Bash(node scripts/link-menus.mjs:*)",
+      "PowerShell(npm run deploy:*)",
+      "PowerShell(npm run db:init:*)",
+      "PowerShell(npx wrangler deploy:*)",
+      "PowerShell(npx wrangler d1 execute:*)",
+      "PowerShell(npx wrangler secret:*)",
+      "PowerShell(npx wrangler r2 object:*)",
+      "PowerShell(wrangler deploy:*)",
+      "PowerShell(wrangler d1 execute:*)",
+      "PowerShell(wrangler secret:*)",
+      "PowerShell(wrangler r2 object:*)",
+      "PowerShell(node scripts/cutover.mjs:*)",
+      "PowerShell(node scripts/import-proline.mjs:*)",
+      "PowerShell(node scripts/setup-richmenus.mjs:*)",
+      "PowerShell(node scripts/set-default-menu.mjs:*)",
+      "PowerShell(node scripts/link-menus.mjs:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

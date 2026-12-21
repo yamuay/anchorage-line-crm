@@ -1,0 +1,22 @@
+{
+  "project": "アンカレ・ステップ（anchorage-line-crm）",
+  "priority_note": "2027-01-06 朝の本番切り替えを最優先。passes は Ryota がテスト用アカウントや本番で確かめたあとに Ryota が立てる。",
+  "items": [
+    {
+      "id": "OPS-001",
+      "title": "Codex・Grok のレビュー体制（anchorage-smash-studio と同じ仕組み）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
+    },
+    {
+      "id": "OPS-002",
+      "title": "PR のマージを Claude にまかせる（条件と決まった形だけ）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": [
+        "OPS-001"
+      ]
+    }
+  ]
+}

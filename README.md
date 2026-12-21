@@ -66,6 +66,13 @@ Webhookは1チャネルに1つなので、本番と並行運用はできませ�
 
 ## 変更履歴の管理
 - 非公開リポジトリ：https://github.com/yamuay/anchorage-line-crm （ブランチ `main`）
-- 変更したら、テスト（`npm test`）に通してから、そのつどコミットして push します。
+- 変更は作業ブランチで行い、テスト（`npm test`）に通してから PR にします。`main` には PR のマージでだけ入れます（2026-12-20 から）。
 - トークン、パスワード、お客様の情報、プロラインの書き出しデータはコミットしません（`.gitignore` で除外）。
 - データベースの中身と画像・動画はCloudflareにあり、このリポジトリには入りません。
+
+## 開発の進め方（AI のレビュー体制）
+anchorage-smash-studio と同じ体制です（2026-12-20 導入）。くわしくは `CLAUDE.md`・`AGENTS.md`・`docs/MERGE_PROCEDURE.md`。
+- **Claude** が作業ブランチで実装し、PR を出し、CI の成功と、先頭のバージョンへの Codex の PASS を確かめてからマージする（2026-12-21 から）。Claude の権限を広げる PR（`.claude/`・`scripts/run-*.ps1`・`guard_config.json` を変えて、Claude ができることを増やす・止める範囲を狭める変更）は、マージの前に持ち主の明示の言葉をもらう（`docs/MERGE_PROCEDURE.md`「持ち主の確認が要る PR」）。`main` への直接 push と本番への反映はしない。`main` への push と決まった形以外のマージは `.claude/hooks/guard.py` が止め、deploy・本番 D1・secret・本番 LINE を触るスクリプトは `.claude/settings.json` の ask で毎回たずねる。どちらも「うっかり」を止める柵なので、`main` のブランチ保護（GitHub の設定）を重ねる。
+- **Codex** が差分を読み取り専用でレビューする。PC では `/team-cycle <作業ID>`（`scripts/run-codex-review.ps1`）、クラウドでは PR に `@codex review` とコメント。
+- **Grok** は大きな企画のときだけ、伏せた要約（コード・お客様の情報なし）を批評する（`/concept-brief` → `scripts/run-grok-critique.ps1`）。
+- **Ryota** が範囲、本番への反映、LINE での受け入れ、Claude の権限を広げる変更を決める。
