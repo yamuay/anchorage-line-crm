@@ -7,7 +7,8 @@
 
 > Ryota 2026-12-21「上限を10回にして続けてください。」
 
-- **Codex 呼び出し**: OPS-001-A2（2/10、ランチャーの不具合で NOT RUN）、A3（3/10、FAIL）、A4（4/10、**PASS**、P2 3 件）。要約は `review_feedback/OPS-001_A3_summary.md`・`OPS-001_A4_summary.md`
+- **Codex 呼び出し**: OPS-001-A2（2/10、ランチャーの不具合で NOT RUN）、A3（3/10、FAIL）、A4（4/10、`d7230e6`、パッチ SHA-256 `2f27e72ad595b710947208b5418f792f80a15a6d76fe4513d0683c2e50e45810`、**PASS**、P2 3 件）、A5（5/10、`b76d92a`、パッチ SHA-256 `7694f03e70ba044015cc5ae00207a120fc26aa45ff48b2807e721f87e2327ab9`、**PASS**、P2 2 件）。要約は `review_feedback/OPS-001_A3_summary.md`・`OPS-001_A4_summary.md`・`OPS-001_A5_summary.md`
+- **A5 の P2 への対応（レビューしていない）**: CLAUDE.md と team-cycle.md の書き方を「Claude の解釈。持ち主の確認待ち」にそろえた。この記録にレビューしたコミットとパッチの SHA-256 を足した
 - **変更ファイル**: `.claude/commands/team-cycle.md`・`CLAUDE.md`（3 往復の決まりを 10 回の上限に置きかえたと明記）、`scripts/test-launchers.ps1`（上限を AST で確かめる）、`review_feedback/OPS-001_A3_summary.md`（独立性の限界）
 - **自分の解釈で決めたこと**: 「上限を10回にして続けて」は、STEP-003 が 4 回使ったあとの指示なので、「3 往復で止める」決まりも外す意味と解釈した。持ち主に報告する。
 - **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS
