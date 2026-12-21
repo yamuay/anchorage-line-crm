@@ -216,12 +216,30 @@ test('ログイン制限：上限ちょうどで同時に来ても超えない�
   s.exec(`INSERT INTO login_failures VALUES ('203.0.113.7', 9, ${s.now})`);
   const r = await Promise.all([1, 2, 3].map((i) => login(rq('a:x' + i, '203.0.113.7'), s.env, s.env.DB, s.now)));
   assert.equal(r.filter((x) => x.locked).length, 2); assert.equal(r.filter((x) => 'me' in x).length, 1);
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.7'")[0].count, 10); // 断った 2 つは書かない（A3 指摘2）
+  // 残り 1 回のところへ、正しい人と 2 つのまちがいが同時：正しい人が通れば数は 9 のまま
+  s.exec("UPDATE login_failures SET count=9 WHERE ip='203.0.113.7'");
+  const mixed = await Promise.all(['a:o:w', 'a:x8', 'a:x9'].map((a) => login(rq(a, '203.0.113.7'), s.env, s.env.DB, s.now)));
+  assert.equal(mixed[0].me.role, 'owner'); assert.ok(mixed[1].locked && mixed[2].locked);
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.7'")[0].count, 9);
   // 失敗中の接続元が 29 のところへ、新しい接続元が 2 つ同時：枠が取れるのは 1 つだけ
   s.exec('DELETE FROM login_failures');
   for (let i = 0; i < LOGIN_LIMIT.maxKeys - 1; i++) s.exec(`INSERT INTO login_failures VALUES ('10.0.1.${i}', 1, ${s.now})`);
   const two = await Promise.all(['192.0.2.20', '192.0.2.21'].map((ip) => login(rq('a:bad', ip), s.env, s.env.DB, s.now)));
   assert.equal(two.filter((x) => x.locked).length, 1);
   assert.equal(s.q(`SELECT COUNT(*) AS n FROM login_failures WHERE count > 0 AND first_at > ${s.now - LOGIN_LIMIT.windowMs}`)[0].n, LOGIN_LIMIT.maxKeys);
+  // count 0 の行（正しいログインのあと）が残っていても、上限 30 を超えない（A3 指摘1）
+  s.exec(`INSERT INTO login_failures VALUES ('192.0.2.30', 0, ${s.now})`);
+  assert.ok((await login(rq('a:bad', '192.0.2.30'), s.env, s.env.DB, s.now)).locked);
+  assert.equal(s.q(`SELECT COUNT(*) AS n FROM login_failures WHERE count > 0 AND first_at > ${s.now - LOGIN_LIMIT.windowMs}`)[0].n, LOGIN_LIMIT.maxKeys);
+  // 上限に達した接続元は、その接続元の残り時間を返す
+  s.exec("DELETE FROM login_failures"); s.exec(`INSERT INTO login_failures VALUES ('192.0.2.40', 10, ${s.now - 60e3})`);
+  assert.equal((await login(rq('a:bad', '192.0.2.40'), s.env, s.env.DB, s.now)).locked, LOGIN_LIMIT.windowMs - 60e3);
+  // 確かめる途中でエラーになったら、枠を返す（まちがいとして数えない。A3 指摘3）
+  s.exec("DELETE FROM login_failures");
+  const boom = { prepare: (sql) => (/FROM staff/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('staff lookup failed'); } }) } : s.env.DB.prepare(sql)) };
+  await assert.rejects(login(rq('staff01:pw', '198.51.100.4'), s.env, boom, s.now));
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='198.51.100.4'")[0].count, 0);
   // 読めるが書けないとき：制限なしで確かめる（まちがいは 401、正しければ入れる）
   const ro = { prepare: (sql) => (/INSERT INTO login_failures|UPDATE login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('write failed'); }, run: async () => { throw new Error('write failed'); } }) } : s.env.DB.prepare(sql)) };
   assert.equal((await login(rq('a:bad', '198.51.100.3'), s.env, ro, s.now)).me, null);

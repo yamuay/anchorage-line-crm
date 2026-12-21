@@ -52,41 +52,49 @@ export function clientKey(req) {
   return `${n.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`;
 }
 
-// 1回分の枠を取る。新しい接続元（期限内の行が無い）は、失敗中の接続元が maxKeys 未満のときだけ取れる。
-// 取れなければ行は返らない。?1 キー ?2 今 ?3 期間 ?4 maxKeys
+// 1回分の枠を取る。1つの SQL の中で、次の両方を確かめてから書く（同時に来ても、断った分は何も書かない。Codex A3 指摘1・2）
+// - 期限内で count > 0 の行がある接続元: count < max のときだけ +1
+// - それ以外（行が無い・期限切れ・count 0）: 失敗中の接続元が maxKeys 未満のときだけ、新しい回として count 1
+// 取れなければ行は返らない。?1 キー ?2 今 ?3 期間 ?4 maxKeys ?5 max
 const RESERVE = `INSERT INTO login_failures (ip, count, first_at)
   SELECT ?1, 1, ?2
-  WHERE EXISTS (SELECT 1 FROM login_failures WHERE ip = ?1 AND first_at > ?2 - ?3)
-     OR (SELECT COUNT(*) FROM login_failures WHERE first_at > ?2 - ?3 AND count > 0) < ?4
+  WHERE CASE WHEN EXISTS (SELECT 1 FROM login_failures WHERE ip = ?1 AND first_at > ?2 - ?3 AND count > 0)
+    THEN EXISTS (SELECT 1 FROM login_failures WHERE ip = ?1 AND count < ?5)
+    ELSE (SELECT COUNT(*) FROM login_failures WHERE first_at > ?2 - ?3 AND count > 0) < ?4 END
   ON CONFLICT(ip) DO UPDATE SET
-    count    = CASE WHEN first_at <= ?2 - ?3 THEN 1 ELSE count + 1 END,
-    first_at = CASE WHEN first_at <= ?2 - ?3 THEN ?2 ELSE first_at END
+    count    = CASE WHEN first_at <= ?2 - ?3 OR count <= 0 THEN 1 ELSE count + 1 END,
+    first_at = CASE WHEN first_at <= ?2 - ?3 OR count <= 0 THEN ?2 ELSE first_at END
   RETURNING count, first_at`;
 const RELEASE = 'UPDATE login_failures SET count = count - 1 WHERE ip = ? AND first_at = ? AND count > 0';
+const READ = 'SELECT count, first_at FROM login_failures WHERE ip=?';
 
 // 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない
+// D1 の書き込みは、パスワードを確かめるたびに 2 回（枠を取る・返す）。管理画面の 1 ページで 1 回なので、
+// 1 日に数百ページなら数百〜千行で、無料枠（10 万行）の 1% ほど
 export async function login(req, env, db, now) {
   const hasAuth = (req.headers.get('authorization') || '').startsWith('Basic ');
   if (!hasAuth) return { me: null }; // ブラウザが最初に聞きに来るときは、まだ数えない
   const { max, windowMs, maxKeys } = LOGIN_LIMIT, key = clientKey(req);
+  const lockedRow = (r) => (r && r.count > 0 && now - r.first_at < windowMs && r.count >= max ? { locked: r.first_at + windowMs - now } : null);
   let slot;
   try {
-    // 止まっている接続元は、書き込まずに断る（止まったあとに試し続けても D1 に書かない）
-    const r = await db.prepare('SELECT count, first_at FROM login_failures WHERE ip=?').bind(key).first();
-    if (r && now - r.first_at < windowMs && r.count >= max) return { locked: r.first_at + windowMs - now };
-    slot = await db.prepare(RESERVE).bind(key, now, windowMs, maxKeys).first();
+    // 止まっている接続元は、書き込まずに断る
+    const pre = lockedRow(await db.prepare(READ).bind(key).first());
+    if (pre) return pre;
+    slot = await db.prepare(RESERVE).bind(key, now, windowMs, maxKeys, max).first();
+    if (!slot) return lockedRow(await db.prepare(READ).bind(key).first()) || { locked: windowMs }; // 上限に達した接続元か、多くの所からの攻撃
   } catch (e) {
     console.error('login limit unavailable', e?.message || e);
     return { me: await authenticate(req, env, db) };
   }
-  if (!slot) return { locked: windowMs };                                    // 多くの所からの攻撃
-  if (slot.count > max) return { locked: slot.first_at + windowMs - now };   // 同時に来た分のうち、上限を超えた分
-  const me = await authenticate(req, env, db);
-  if (me) {
-    try { await db.prepare(RELEASE).bind(key, slot.first_at).run(); } catch (e) { console.error('login limit release failed', e?.message || e); }
-    return { me };
+  let me = null, ok = false;
+  try { me = await authenticate(req, env, db); ok = true; }
+  finally {
+    // 正しかったとき、または確かめる途中でエラーになったときは枠を返す（まちがいとして数えない。Codex A3 指摘3）。
+    // 返す書き込みが失敗しても、やり直さない（ほかの人の枠を消さないため）。残った分は 15 分で消える
+    if (me || !ok) await db.prepare(RELEASE).bind(key, slot.first_at).run().catch((e) => console.error('login limit release failed', e?.message || e));
   }
-  return { me: null };
+  return { me };
 }
 
 // 期限の切れた記録と、使い終わった枠（count 0）を消す（cron から呼ぶ）
