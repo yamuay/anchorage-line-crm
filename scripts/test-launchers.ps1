@@ -45,7 +45,15 @@ Check 'effort low is refused' (Throws { Get-CodexExecArgs @() 'C:\r' 'C:\o' 'gpt
 Check 'effort MEDIUM (case differs) is refused' (Throws { Get-CodexExecArgs @() 'C:\r' 'C:\o' 'gpt-6.2-sol' 'MEDIUM' }) 'yes'
 $launcherSrc = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'run-codex-review.ps1')
 Check 'launcher has no -Model parameter' ($launcherSrc -cmatch '\[string\]\$Model') 'False'
-Check 'attempt cap is 10 (owner 2026-12-21)' ($launcherSrc -cmatch 'ValidateRange\(1, 10\)\]\[int\]\$Attempt') 'True'
+# Read the live ValidateRange on -Attempt from the AST, so a stale comment cannot satisfy the check (Codex OPS-001-A4 #2)
+$capTok = $null; $capErr = $null
+$capAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run-codex-review.ps1'), [ref]$capTok, [ref]$capErr)
+$attemptParam = @($capAst.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Attempt' })
+Check 'launcher has exactly one -Attempt parameter' $attemptParam.Count '1'
+$range = @($attemptParam | ForEach-Object { $_.Attributes } | Where-Object { $_.TypeName.Name -eq 'ValidateRange' })
+Check 'launcher -Attempt has exactly one ValidateRange' $range.Count '1'
+Check 'attempt cap lower bound is 1' ($range | ForEach-Object { $_.PositionalArguments[0].Value }) '1'
+Check 'attempt cap upper bound is 10 (owner 2026-12-21)' ($range | ForEach-Object { $_.PositionalArguments[1].Value }) '10'
 Check 'launcher builds args only via Get-CodexExecArgs' ($launcherSrc -cmatch 'Get-CodexExecArgs \$disable \$repo \$result') 'True'
 
 # --- every launcher script parses (a stray comma once broke run-codex-review.ps1) and is ASCII-only

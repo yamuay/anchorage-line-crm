@@ -3,6 +3,17 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## OPS-001 Codex レビュー A4（PASS）と軽い指摘への対応 — Claude 2026-12-21
+
+> Ryota 2026-12-21「上限を10回にして続けてください。」
+
+- **Codex 呼び出し**: OPS-001-A2（2/10、ランチャーの不具合で NOT RUN）、A3（3/10、FAIL）、A4（4/10、**PASS**、P2 3 件）。要約は `review_feedback/OPS-001_A3_summary.md`・`OPS-001_A4_summary.md`
+- **変更ファイル**: `.claude/commands/team-cycle.md`・`CLAUDE.md`（3 往復の決まりを 10 回の上限に置きかえたと明記）、`scripts/test-launchers.ps1`（上限を AST で確かめる）、`review_feedback/OPS-001_A3_summary.md`（独立性の限界）
+- **自分の解釈で決めたこと**: 「上限を10回にして続けて」は、STEP-003 が 4 回使ったあとの指示なので、「3 往復で止める」決まりも外す意味と解釈した。持ち主に報告する。
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS
+- **NOT RUN**: `scripts/test-launchers.ps1`（クラウドに PowerShell が無い。CI の Windows ジョブで回る）、A4 のあとの修正の Codex レビュー
+- **人が確かめる項目**: (1) `main` のルールセット (2) 3 往復の決まりを外した解釈でよいか
+
 ## OPS-001 Codex レビュー A1 の指摘への対応 — Claude 2026-12-21
 
 > Ryota 2026-12-21「レビュー体制の PR 1 と PR 15 を確認して」、決定カードで「PC で Codex を動かす」を選択。

@@ -19,7 +19,7 @@
 2. 範囲（変えるもの・変えないもの）を宣言する。大きな機能は、先に `/concept-brief`（S/M/L の 3 案、Codex の実現性確認、Grok の批評は任意）で持ち主に選んでもらう。
 3. 承認された範囲だけを実装する。`npm test` を回し、実際の結果を報告する。
 4. `progress.md` に追記する（新しいものを上に）。作業 ID、変更したファイル、PASS / NOT RUN、自分の解釈で決めたこと、人が見るべき項目。
-5. **Codex のレビュー**: PC では `/team-cycle <作業ID>`（`scripts/run-codex-review.ps1` で 1 つの ID につき 10 回まで。Ryota 2026-12-21「上限を10回にして続けてください。」）。クラウドのセッションなど PowerShell が無いところでは、PR に `@codex review` とコメントする。原文は PC の `%LOCALAPPDATA%\anchorage-line-crm\review_feedback\` に残し、リポジトリ（公開）には伏せた要約だけを `review_feedback/` に入れる。
+5. **Codex のレビュー**: PC では `/team-cycle <作業ID>`（`scripts/run-codex-review.ps1` で 1 つの ID につき 10 回まで。Ryota 2026-12-21「上限を10回にして続けてください。」。以前の「最大 3 往復」の決まりは、この指示で 10 回の上限に置きかえた）。クラウドのセッションなど PowerShell が無いところでは、PR に `@codex review` とコメントする。原文は PC の `%LOCALAPPDATA%\anchorage-line-crm\review_feedback\` に残し、リポジトリ（公開）には伏せた要約だけを `review_feedback/` に入れる。
 6. PR を下書きで作る。本文は `.github/pull_request_template.md` に沿う。指摘は同じブランチで直し、`npm test` を回し直し、PR の証拠を更新する。
 7. マージは `docs/MERGE_PROCEDURE.md` に沿う。
 
