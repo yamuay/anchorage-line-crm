@@ -13,7 +13,9 @@ Enforces in code what CLAUDE.md / AGENTS.md state in prose:
   3. The acceptance flag (config `acceptance`, e.g. "passes": true in feature_list.json) cannot
      be set by Claude: only the human may, after the real acceptance test. Shell writes to that
      file are refused too.
-  4. git and gh are ALLOWLISTS: read-only commands (status/diff/log/show/..., gh pr view/list/...)
+  4. git and gh are ALLOWLISTS (with config `claude_merges_prs` + `merge_repo`, also a PR merge
+     when the whole command is exactly one of pinned_merge_forms(); an unreadable or failing check
+     of a request that mentions "merge" fails CLOSED): read-only commands (status/diff/log/show/..., gh pr view/list/...)
      plus, on a work branch of this worktree, branch creation, switching to an existing work
      branch with a clean tree, fetch from the remote, merging a branch into the current work
      branch, add, commit, push of the current branch and gh pr create/edit/comment.
@@ -51,6 +53,11 @@ DEFAULT_CONFIG = {
         "codex": "Use the reviewed launcher scripts/run-codex-review.ps1.",
         "grok": "Use the reviewed launcher scripts/run-grok-critique.ps1.",
     },
+    # true: Claude may merge a PR, only in the pinned form (merge commit + reviewed head SHA).
+    # Off unless the owner turns it on in guard_config.json (anchorage-line-crm OPS-002)
+    "claude_merges_prs": False,
+    # the only repository a merge may target ("owner/name"); empty = no merges
+    "merge_repo": "",
 }
 
 
@@ -88,6 +95,10 @@ def _valid(key: str, value) -> bool:
                                          for k in ("list_key", "id_key", "flag_key")))
     if key == "launcher_only_tools":
         return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+    if key == "claude_merges_prs":
+        return isinstance(value, bool)
+    if key == "merge_repo":
+        return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value))
     return False
 
 
@@ -105,6 +116,8 @@ ACC_FILE = _norm_rel(ACCEPTANCE.get("file") or "") if ACCEPTANCE else ""
 ACC_LIST = (ACCEPTANCE or {}).get("list_key") or "items"
 ACC_ID = (ACCEPTANCE or {}).get("id_key") or "id"
 ACC_FLAG = (ACCEPTANCE or {}).get("flag_key") or "passes"
+CLAUDE_MERGES = CONFIG.get("claude_merges_prs") is True
+MERGE_REPO = str(CONFIG.get("merge_repo") or "")
 LAUNCHER_ONLY = {str(k).lower(): str(v) for k, v in (CONFIG.get("launcher_only_tools") or {}).items()
                  if re.fullmatch(r"[A-Za-z0-9_-]+", str(k))}
 
@@ -421,13 +434,15 @@ def variants(cmd: str):
 
 
 def check_shell(data: dict) -> None:
-    global ROOT, START_CWD
+    global ROOT, START_CWD, TOP_CMD
+    TOP_CMD = str((data.get("tool_input") or {}).get("command") or "")
     ROOT = repo_root(data)
     START_CWD = os.path.normcase(os.path.abspath(data.get("cwd") or ROOT))
     check_text((data.get("tool_input") or {}).get("command") or "", 0)
 
 
 ROOT = ""
+TOP_CMD = ""  # the whole command as the tool received it (pinned merges must equal it exactly)
 RAW = ""
 START_CWD = ""
 EFF_CWD = ""  # None = cannot be determined (cd to a variable, `cd -`, ...)
@@ -848,6 +863,8 @@ GH_FEATURE_WRITES = {("pr", "create"), ("pr", "edit"), ("pr", "comment")}
 
 
 def check_gh(args: list[str]) -> None:
+    if is_pinned_merge(args):
+        return
     words, i = [], 0
     while i < len(args):
         t = args[i]
@@ -880,6 +897,29 @@ def check_gh(args: list[str]) -> None:
           "state (merge, close, review, releases, aliases, ...) is not Claude's here (%s). "
           "Draft the text and let the human (or the merge procedure) do it."
           % (" ".join(words[:2]), RULES_DOC))
+
+
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def pinned_merge_forms(n: str, sha: str) -> list:
+    """The only two merge commands, as exact text (host, repository, method and SHA pinned)."""
+    return ["gh pr merge %s --repo github.com/%s --merge --match-head-commit %s" % (n, MERGE_REPO, sha),
+            "gh api --hostname github.com -X PUT repos/%s/pulls/%s/merge -f merge_method=merge -f sha=%s"
+            % (MERGE_REPO, n, sha)]
+
+
+def is_pinned_merge(args: list[str]) -> bool:
+    """OPS-002 (Codex A1 #1, A2 #1/#2): a merge passes only when the WHOLE tool command, as typed,
+    is one of pinned_merge_forms() with a PR number and a 40-hex SHA. No wrapper, prefix, pipe,
+    chain, xargs, quoting or extra whitespace: anything else falls through to the normal block."""
+    if not (CLAUDE_MERGES and MERGE_REPO) or len(args) not in (8, 10):
+        return False
+    n = args[2] if args[:2] == ["pr", "merge"] else (args[5].split("/")[-2] if len(args) == 10 and args[5].count("/") == 5 else "")
+    sha = args[-1][4:] if args[-1].startswith("sha=") else args[-1]
+    if not (re.fullmatch(r"[1-9][0-9]{0,6}", n) and SHA_RE.fullmatch(sha)):
+        return False
+    return TOP_CMD in pinned_merge_forms(n, sha) and ("gh " + " ".join(args)) == TOP_CMD
 
 
 GH_API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "--cache",
@@ -932,12 +972,32 @@ def check_launcher_only(exe: str, args: list[str]) -> None:
                                                "Use the reviewed launcher script instead."))
 
 
+MERGE_WORD_RE = re.compile(r"merge", re.I)
+
+
+def _merge_like(raw: str) -> bool:
+    """`merge` in the raw text, or a JSON \\u escape that could hide it (OPS-002, Codex A3 #2)."""
+    return bool(MERGE_WORD_RE.search(raw) or "\\u" in raw)
+
+
 def main() -> None:
     try:
-        data = json.load(sys.stdin)
+        raw = sys.stdin.read()
     except Exception:
+        # the request could not even be read: refuse it (OPS-002, Codex A4 #1)
+        block("BLOCKED: the guard could not read this request, so it is refused (fail closed).")
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("tool_name"), str) \
+                or not isinstance(data.get("tool_input"), dict):
+            raise ValueError("payload does not have the expected shape")
+        tool = data.get("tool_name", "")
+    except Exception:
+        # unreadable payload: fail open, except when it mentions a merge (OPS-002, Codex A2 #3)
+        if _merge_like(raw):
+            block("BLOCKED: the guard could not read this request and it mentions a merge, so "
+                  "it is refused (fail closed).")
         return
-    tool = data.get("tool_name", "")
     try:
         if tool in WRITE_TOOLS:
             check_write(data)
@@ -946,7 +1006,11 @@ def main() -> None:
     except SystemExit:
         raise
     except Exception:
-        return  # fail open
+        # fail open, except for a shell request that mentions a merge in any form (OPS-002, Codex A1 #2, A2 #3)
+        if tool in SHELL_TOOLS and _merge_like(raw):
+            block("BLOCKED: the guard could not check this merge-like command, so it is refused "
+                  "(fail closed). Use the exact merge form in docs/MERGE_PROCEDURE.md.")
+        return
 
 
 if __name__ == "__main__":

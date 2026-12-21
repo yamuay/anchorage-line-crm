@@ -637,5 +637,130 @@ check("bad config: frozen_files as a string is ignored, other entries kept",
 check("bad config: acceptance as a string does not crash",
       run_with_config({"acceptance": "feature_list.json"}, sh("git status --short"), TMP_MAIN), 0)
 
+
+# --- OPS-002 (owner 2026-12-21: "毎回まかせたいのでルールを変えるPRを作って"): with
+# claude_merges_prs + merge_repo, a PR merge as one exact token list only (Codex OPS-002-A1 #1)
+SHA = "0123456789abcdef0123456789abcdef01234567"
+R = "yamuay/anchorage-line-crm"
+MERGE_ON = {"protected_branches": ["main"], "claude_merges_prs": True, "merge_repo": R}
+CLI = "gh pr merge 15 --repo github.com/%s --merge --match-head-commit %s" % (R, SHA)
+API = "gh api --hostname github.com -X PUT repos/%s/pulls/15/merge -f merge_method=merge -f sha=%s" % (R, SHA)
+for label, cmd, want in [
+    ("allow: exact CLI form", CLI, 0),
+    ("allow: exact API form", API, 0),
+    ("block: CLI without host in --repo (A2 #1)", CLI.replace("github.com/", ""), 2),
+    ("block: CLI other host", CLI.replace("github.com/", "evil.example/"), 2),
+    ("block: CLI without --repo", "gh pr merge 15 --merge --match-head-commit " + SHA, 2),
+    ("block: CLI other repo", CLI.replace(R, "other/repo"), 2),
+    ("block: CLI -R short form", CLI.replace("--repo", "-R"), 2),
+    ("block: CLI global -R before pr", "gh -R other/repo " + CLI[3:], 2),
+    ("block: CLI other order", "gh pr merge 15 --merge --repo github.com/%s --match-head-commit %s" % (R, SHA), 2),
+    ("block: CLI = form", CLI.replace("--match-head-commit ", "--match-head-commit="), 2),
+    ("block: CLI short sha", CLI.replace(SHA, "abc123"), 2),
+    # wrappers, prefixes, pipes, chains and xargs can change the final argv: refused (A2 #2)
+    ("block: CLI via bash -c", "bash -c '%s'" % CLI, 2),
+    ("block: CLI via powershell -Command", 'powershell -NoProfile -Command "%s"' % CLI, 2),
+    ("block: CLI with env prefix", "GH_HOST=evil.example " + CLI, 2),
+    ("block: CLI with env command", "env GH_HOST=evil.example " + CLI, 2),
+    ("block: CLI through xargs", "echo --admin | xargs " + CLI, 2),
+    ("block: CLI after a chain", "git status && " + CLI, 2),
+    ("block: CLI before a chain", CLI + " && git status", 2),
+    ("block: CLI in a subshell", "(%s)" % CLI, 2),
+    ("block: CLI with quotes", CLI.replace(R, "'%s'" % R), 2),
+    ("block: CLI with double space", CLI.replace(" --merge", "  --merge"), 2),
+    ("block: API without --hostname (A2 #1)", API.replace("--hostname github.com ", ""), 2),
+    ("block: API other host", API.replace("--hostname github.com", "--hostname evil.example"), 2),
+    ("block: API via bash -c", "bash -c '%s'" % API, 2),
+    ("block: API through xargs", "echo -fx=y | xargs " + API, 2),
+    ("block: CLI uppercase sha", CLI.replace(SHA, SHA.upper()), 2),
+    ("block: CLI squash", CLI.replace("--merge", "--squash"), 2),
+    ("block: CLI rebase", CLI.replace("--merge", "--rebase"), 2),
+    ("block: CLI --admin", CLI + " --admin", 2),
+    ("block: CLI --auto", CLI + " --auto", 2),
+    ("block: CLI --delete-branch", CLI + " -d", 2),
+    ("block: CLI number 0", CLI.replace(" 15 ", " 0 "), 2),
+    ("block: API other repo", API.replace(R, "other/repo"), 2),
+    ("block: API extra -H", API + " -H Accept:x", 2),
+    ("block: API extra --jq", API + " --jq .sha", 2),
+    ("block: API typed -F fields", API.replace("-f ", "-F "), 2),
+    ("block: API squash", API.replace("merge_method=merge", "merge_method=squash"), 2),
+    ("block: API without sha", "gh api -X PUT repos/%s/pulls/15/merge -f merge_method=merge" % R, 2),
+    ("block: API extra field", API + " -f commit_title=x", 2),
+    ("block: API --input", "gh api -X PUT repos/%s/pulls/15/merge --input b.json" % R, 2),
+    ("block: API POST", API.replace("PUT", "POST"), 2),
+    ("block: API --method=PUT", API.replace("-X PUT", "--method=PUT"), 2),
+    ("block: API number with leading zero", API.replace("/pulls/15/", "/pulls/015/"), 2),
+    ("block: API other endpoint", API.replace("/pulls/15/merge", "/merges"), 2),
+    ("block: API leading slash", API.replace(" repos/", " /repos/"), 2),
+    ("block: gh pr close still", "gh pr close 15", 2),
+    ("block: gh pr review approve still", "gh pr review 15 --approve", 2),
+    ("block: git push to main still", "git push origin main", 2),
+]:
+    check("merge on: " + label, run_with_config(MERGE_ON, sh(cmd), TMP_MAIN), want)
+for label, cfg in [
+    ("default (no merge keys)", {"protected_branches": ["main"]}),
+    ("claude_merges_prs as a string", {"protected_branches": ["main"], "claude_merges_prs": "true", "merge_repo": R}),
+    ("merge_repo missing", {"protected_branches": ["main"], "claude_merges_prs": True}),
+    ("merge_repo malformed", {"protected_branches": ["main"], "claude_merges_prs": True, "merge_repo": "x"}),
+]:
+    check("merge off, %s: CLI blocked" % label, run_with_config(cfg, sh(CLI), TMP_MAIN), 2)
+    check("merge off, %s: API blocked" % label, run_with_config(cfg, sh(API), TMP_MAIN), 2)
+# the real project config enables exactly this repository; settings.json does not pre-allow merges
+with open(os.path.join(HERE, "guard_config.json"), encoding="utf-8") as _f:
+    _real = json.load(_f)
+check("project config: merge_repo is this repository", _real.get("merge_repo"), R)
+with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as _f:
+    check("project config: settings.json does not auto-allow gh pr merge", "gh pr merge" in _f.read(), False)
+
+# an internal error on a merge-like command fails CLOSED; other internal errors still fail open (Codex OPS-002-A1 #2)
+check("fail closed: unparsable merge-like command", run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["gh", "pr", "merge", "1"]}}, TMP_MAIN), 2)
+check("fail open: unparsable other command", run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["git", "status"]}}, TMP_MAIN), 0)
+
+
+def run_raw_with_config(cfg, raw, project_dir):
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "guard.py")
+    shutil.copyfile(os.path.join(HERE, "guard.py"), g)
+    with open(os.path.join(d, "guard_config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project_dir)
+    return subprocess.run([sys.executable, g], input=raw, capture_output=True, text=True, env=env).returncode
+
+
+# unreadable payloads (Codex OPS-002-A2 #3): fail closed when they mention a merge, else open
+check("fail closed: invalid JSON mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"', TMP_MAIN), 2)
+check("fail closed: non-object JSON mentioning merge", run_raw_with_config(MERGE_ON, '["gh pr merge 1"]', TMP_MAIN), 2)
+check("fail open: non-object JSON without merge", run_raw_with_config(MERGE_ON, '["git status"]', TMP_MAIN), 0)
+check("fail open: invalid JSON without merge", run_raw_with_config(MERGE_ON, 'not json', TMP_MAIN), 0)
+check("fail closed: unparsable shell request mentioning MERGE in other case",
+      run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["curl", "-X", "PUT", "https://x/pulls/1/MERGE"]}}, TMP_MAIN), 2)
+
+# Codex OPS-002-A3 #2: wrong-shaped payloads and escaped spellings fail closed; the hook blocks on failure
+check("fail closed: list-valued tool_name mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": ["Bash"], "tool_input": {"command": "gh pr merge 1"}}', TMP_MAIN), 2)
+check("fail closed: string tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": "gh pr merge 1"}', TMP_MAIN), 2)
+check("fail closed: unreadable request with a \\u escape", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": {"command": "gh pr m\\u0065rge 1"', TMP_MAIN), 2)
+check("fail open: wrong-shaped request without merge", run_raw_with_config(MERGE_ON, '{"tool_name": ["Bash"], "tool_input": {"command": "git status"}}', TMP_MAIN), 0)
+with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as _f:
+    _hooks = [h for m in json.load(_f)["hooks"]["PreToolUse"] for h in m["hooks"] if "guard.py" in h.get("command", "")]
+check("project config: the guard hook blocks when it fails (onFailure)", [h.get("onFailure") for h in _hooks], ["block"])
+
+
+# Codex OPS-002-A4: a stdin read error blocks; missing or falsey fields count as wrong-shaped
+def run_bytes_with_config(cfg, data, project_dir):
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "guard.py")
+    shutil.copyfile(os.path.join(HERE, "guard.py"), g)
+    with open(os.path.join(d, "guard_config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project_dir, PYTHONIOENCODING="utf-8:strict", PYTHONUTF8="1")
+    return subprocess.run([sys.executable, g], input=data, capture_output=True, env=env).returncode
+
+
+check("fail closed: stdin that cannot be decoded (read error)", run_bytes_with_config(MERGE_ON, b'{"tool_name": "Bash", "tool_input": {"command": "\xff\xfe"}}', TMP_MAIN), 2)
+check("fail closed: missing tool_name mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_input": {"command": "echo merge"}}', TMP_MAIN), 2)
+check("fail closed: list tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": [], "x": "merge"}', TMP_MAIN), 2)
+check("fail closed: missing tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "x": "merge"}', TMP_MAIN), 2)
+check("fail open: missing tool_input without merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash"}', TMP_MAIN), 0)
+
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)

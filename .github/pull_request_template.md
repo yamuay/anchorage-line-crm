@@ -21,7 +21,7 @@
 - Grok 批評（任意・実施時のみ。伏せた要約だけ）:
 - 残る制限 / リスク / 戻し方:
 - 人の受入（LINE で確認）: PENDING
-- 人の merge 判断: PENDING
+- マージ: Claude が `docs/MERGE_PROCEDURE.md` に沿って行う / Claude の権限を広げる PR か（はい・いいえ。はいなら、マージする SHA を示した持ち主の確認: PENDING）
 - 本番への反映（`npm run deploy`）: マージとは別に、持ち主の確認のあとで行う
 
 `passes:true` は人の確認のあとだけ。レビューの PASS と受け入れは別。

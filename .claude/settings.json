@@ -53,7 +53,6 @@
       "Bash(git tag:*)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
-      "Bash(gh pr merge:*)",
       "Bash(gh pr close:*)",
       "Bash(gh pr review:*)",
       "Bash(gh release:*)",
@@ -62,7 +61,6 @@
       "PowerShell(git tag:*)",
       "PowerShell(git push --force:*)",
       "PowerShell(git push -f:*)",
-      "PowerShell(gh pr merge:*)",
       "PowerShell(gh pr close:*)",
       "PowerShell(gh pr review:*)",
       "PowerShell(gh release:*)",
@@ -115,7 +113,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\""
+            "command": "py -3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"",
+            "onFailure": "block"
           }
         ]
       }

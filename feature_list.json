@@ -8,6 +8,15 @@
       "passes": false,
       "owner": "claude",
       "depends_on": []
+    },
+    {
+      "id": "OPS-002",
+      "title": "PR のマージを Claude にまかせる（条件と決まった形だけ）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": [
+        "OPS-001"
+      ]
     }
   ]
 }
