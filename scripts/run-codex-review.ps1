@@ -83,7 +83,7 @@ try {
 [ordered]@{
   feature_id = $FeatureId; attempt = $Attempt; reservation = $reservation; run_dir = $run
   model = $CodexReviewModel; reasoning_effort = $CodexReviewEffort; sandbox = 'read-only'
-  disabled_user_mcp_servers = @($disable | Where-Object { $_ -ne '-c' })
+  mcp_disable_overrides = @($disable | Where-Object { $_ -ne '-c' })  # user + project config (Codex OPS-001-A3 P2)
   head = $headSha; codex = $codex.FullName; prompt_file = $PromptFile; prompt_sha256 = (Get-Sha $PromptFile)
   exit_code = $exit
   result = $result; result_sha256 = (Get-Sha $result)
