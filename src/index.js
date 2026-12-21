@@ -9,6 +9,7 @@ import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
 import { sendScheduled } from './extras.js';
 import { openLink } from './links.js';
+import { cleanLoginFailures } from './staff.js';
 import { inflowCallback, openInflow } from './inflow.js';
 
 const S3_BASE = 'https://autolinejp.s3.amazonaws.com/u6iW0tc8ZM/';
@@ -78,6 +79,7 @@ export default {
       try { await sendScheduled(engine); await engine.processDue(); await startDue(engine); busy = await runPending(engine); } finally {
         // 一斉配信の途中や、配信が重なったときは、履歴の取り込みを次の回に回す
         if (!busy && engine.db.count < 38) await runImport(env);
+        await cleanLoginFailures(env.DB, Date.now()).catch((e) => console.error('login cleanup', e?.message || e));
       }
     })());
   },

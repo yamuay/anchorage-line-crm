@@ -177,3 +177,31 @@ test('ログインを10回まちがえた接続元は15分ログインできな�
   assert.equal((await go('a:o:w')).status, 200);
   assert.equal((await go('a:wrong')).status, 401); assert.equal(s.q("SELECT count FROM login_failures WHERE ip='203.0.113.1'")[0].count, 1); // 数え直し
 });
+
+test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまとめる／D1 の障害でも入れる／多くの所からの攻撃では新しい接続元を断る（STEP-003 A1 の指摘）', async () => {
+  const { login, clientKey, cleanLoginFailures, LOGIN_LIMIT } = await import('../src/staff.js');
+  const s = setup(1);
+  const rq = (auth, ip) => new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa(auth)}`, ...(ip ? { 'cf-connecting-ip': ip } : {}) } });
+  const count = (k) => s.q(`SELECT count FROM login_failures WHERE ip='${k}'`)[0]?.count;
+  // 同時に来た失敗：期限切れの行があっても、全部が新しい回に数えられる
+  s.exec(`INSERT INTO login_failures VALUES ('203.0.113.5', 9, ${s.now - 20 * 60e3})`);
+  await Promise.all([1, 2, 3].map((i) => login(rq('a:x' + i, '203.0.113.5'), s.env, s.env.DB, s.now)));
+  assert.equal(count('203.0.113.5'), 3);
+  // IPv6：同じ /64 の別のアドレスは同じキー
+  assert.equal(clientKey(rq('a:b', '2001:DB8:0:1::5')), '2001:db8:0:1::/64');
+  assert.equal(clientKey(rq('a:b', '2001:db8:0:1:aaaa:bbbb:cccc:dddd')), '2001:db8:0:1::/64');
+  assert.equal(clientKey(rq('a:b', '::1')), '0:0:0:0::/64'); assert.equal(clientKey(rq('a:b')), 'none'); assert.equal(clientKey(rq('a:b', 'x<y')), 'none');
+  // D1 が読めないときも、正しいパスワードなら入れる
+  const broken = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); }, run: async () => { throw new Error('D1 down'); } }) } : s.env.DB.prepare(sql)) };
+  assert.equal((await login(rq('a:o:w', '198.51.100.1'), s.env, broken, s.now)).me.role, 'owner');
+  assert.equal((await login(rq('a:bad', '198.51.100.1'), s.env, broken, s.now)).me, null);
+  // 失敗している接続元が上限に達したら、記録の無い接続元は確かめる前に断る（書き込まない）
+  for (let i = 0; i < LOGIN_LIMIT.maxKeys; i++) s.exec(`INSERT INTO login_failures VALUES ('10.0.0.${i}', 1, ${s.now})`);
+  const before = s.q('SELECT COUNT(*) AS n FROM login_failures')[0].n;
+  assert.ok((await login(rq('a:o:w', '192.0.2.9'), s.env, s.env.DB, s.now)).locked > 0);
+  assert.equal(s.q('SELECT COUNT(*) AS n FROM login_failures')[0].n, before);
+  // 期限が切れた行は cron で消え、また入れる
+  s.now += LOGIN_LIMIT.windowMs; await cleanLoginFailures(s.env.DB, s.now);
+  assert.equal(s.q('SELECT COUNT(*) AS n FROM login_failures')[0].n, 0);
+  assert.equal((await login(rq('a:o:w', '192.0.2.9'), s.env, s.env.DB, s.now)).me.role, 'owner');
+});
