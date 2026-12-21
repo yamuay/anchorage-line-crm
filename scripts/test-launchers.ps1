@@ -45,7 +45,7 @@ Check 'effort low is refused' (Throws { Get-CodexExecArgs @() 'C:\r' 'C:\o' 'gpt
 Check 'effort MEDIUM (case differs) is refused' (Throws { Get-CodexExecArgs @() 'C:\r' 'C:\o' 'gpt-6.2-sol' 'MEDIUM' }) 'yes'
 $launcherSrc = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'run-codex-review.ps1')
 Check 'launcher has no -Model parameter' ($launcherSrc -cmatch '\[string\]\$Model') 'False'
-Check 'attempt cap is 10 (owner 2026-12-21)' ($launcherSrc -cmatch 'ValidateRange(1, 10)][int]$Attempt') 'True'
+Check 'attempt cap is 10 (owner 2026-12-21)' ($launcherSrc -cmatch 'ValidateRange\(1, 10\)\]\[int\]\$Attempt') 'True'
 Check 'launcher builds args only via Get-CodexExecArgs' ($launcherSrc -cmatch 'Get-CodexExecArgs \$disable \$repo \$result') 'True'
 
 # --- TOML reading through the real parser
