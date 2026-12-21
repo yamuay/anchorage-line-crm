@@ -34,14 +34,14 @@ if (-not (Test-Path -LiteralPath $PromptFile -PathType Leaf)) { throw "PromptFil
 $PromptFile = (Resolve-Path -LiteralPath $PromptFile).Path
 Assert-Outside $PromptFile $repo 'PromptFile'
 $OutDir = [IO.Path]::GetFullPath($OutDir)
+Assert-Outside $OutDir $repo 'OutDir'   # check before creating anything (Codex OPS-001-A1 finding 6)
 [void][IO.Directory]::CreateDirectory($OutDir)
-Assert-Outside $OutDir $repo 'OutDir'
 
 # one reservation per FeatureId + attempt, never reused (Codex A4 #10). The ledger lives in a FIXED
 # place, independent of -OutDir, so changing -OutDir cannot re-reserve an attempt (PR #3 review).
 $ledger = Join-Path $env:LOCALAPPDATA 'anchorage-line-crm\codex-reservations'
-[void][IO.Directory]::CreateDirectory($ledger)
 Assert-Outside $ledger $repo 'Reservation ledger'
+[void][IO.Directory]::CreateDirectory($ledger)
 $reservation = Join-Path $ledger ("{0}-A{1}.reserved" -f $FeatureId, $Attempt)
 try { New-ExclusiveFile $reservation ([Text.Encoding]::UTF8.GetBytes((Get-Date -Format o))) }
 catch { throw "Attempt $FeatureId-A$Attempt was already reserved ($reservation). Use the next attempt number (cap 4)." }
@@ -59,11 +59,13 @@ if (-not $codex) { throw 'codex.exe not found under ~/.cursor/extensions/openai.
 # missing Python, or an unusual server name stops the launch (fail closed).
 $projectServers = @()  # this project gives Codex no MCP servers
 $userConfig = Join-Path $env:USERPROFILE '.codex\config.toml'
-$disable = @()
-if (Test-Path -LiteralPath $userConfig) {
-  $names = Read-CodexMcpServerNames $userConfig $PSScriptRoot
-  $disable = Get-CodexMcpDisableArgs $names $projectServers
+# Codex OPS-001-A1 finding 4: MCP servers defined in the project's own .codex/config.toml are switched off
+# too (Claude can edit that file), so no MCP server from either config is reachable in a review run.
+$names = @()
+foreach ($cfg in @($userConfig, (Join-Path $repo '.codex\config.toml'))) {
+  if (Test-Path -LiteralPath $cfg) { $names += @(Read-CodexMcpServerNames $cfg $PSScriptRoot) }
 }
+$disable = Get-CodexMcpDisableArgs @($names) $projectServers  # duplicates are harmless; no case-folding dedupe
 
 # controlled child environment
 Remove-Item Env:CODEX_HOME -ErrorAction SilentlyContinue

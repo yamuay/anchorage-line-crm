@@ -40,8 +40,8 @@ if ($firstLine -cne '# SANITIZED SUMMARY') { throw 'The first line must be exact
 if ($text -match '```') { throw 'PromptFile contains a code fence; send a summary, not code.' }
 
 $OutDir = [IO.Path]::GetFullPath($OutDir)
+Assert-Outside $OutDir $repo 'OutDir'   # check before creating anything (Codex OPS-001-A1 finding 6)
 [void][IO.Directory]::CreateDirectory($OutDir)
-Assert-Outside $OutDir $repo 'OutDir'
 $run = New-RunDirectory $OutDir 'grok'
 $empty = Join-Path $run 'cwd'
 [void][IO.Directory]::CreateDirectory($empty)

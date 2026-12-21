@@ -1,14 +1,12 @@
 # CI（アンカレ・ステップ。anchorage-smash-studio の開発ハーネスから導入、2026-12-20 OPS-001）。
-# すべての PR で動く。main への push では動かさない（PR で同じ内容が通っているため。Actions の無料枠を守る）。
-# main を確かめたいときは Actions の画面から手で動かす（Run workflow）。
+# すべての PR で動く（文書だけの PR でも動かす。マージの手順は CI の成功を前提にしているため。Codex OPS-001-A1 指摘7）。
+# main への push では動かさない（PR で同じ内容が通っているため）。main を確かめたいときは Actions の画面から手で動かす。
+# このリポジトリは公開なので、GitHub の標準ランナーの利用は無料（Windows も分数の上限なし）。
 # 自動で確かめられることだけを入れる。LINE で実際に触って確かめる受け入れは、人の確認として残す。
 name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "review_feedback/**"
   workflow_dispatch:
 
 permissions:
@@ -44,7 +42,7 @@ jobs:
         run: npm test
 
   # Codex・Grok のランチャーの部品のテスト（Windows PowerShell 5.1 で、開発 PC と同じ）。
-  # Codex や Grok は起動しない。Windows は Actions の分数が 2 倍なので短く保つ。
+  # Codex や Grok は起動しない。
   launchers:
     runs-on: windows-latest
     timeout-minutes: 5

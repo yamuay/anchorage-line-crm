@@ -45,7 +45,12 @@ DEFAULT_CONFIG = {
     "remote": "origin",
     "frozen_files": [],
     "acceptance": None,
-    "launcher_only_tools": {},
+    # codex / grok stay launcher-only even when guard_config.json is missing or broken
+    # (anchorage-line-crm, Codex OPS-001-A1 finding 2)
+    "launcher_only_tools": {
+        "codex": "Use the reviewed launcher scripts/run-codex-review.ps1.",
+        "grok": "Use the reviewed launcher scripts/run-grok-critique.ps1.",
+    },
 }
 
 

@@ -608,7 +608,8 @@ check("default config: block gh pr merge", run_bare(sh("gh pr merge 3"), TMP_MAI
 check("default config: block write on main", run_bare(w(os.path.join(TMP_MAIN, "a.txt"), content="x"), TMP_MAIN), 2)
 check("default config: allow git status", run_bare(sh("git status --short"), TMP_MAIN), 0)
 check("default config: no frozen files", run_bare(w(os.path.join(tmp, "docs", "SPEC.md"), content="x"), tmp), 0)
-check("default config: no launcher-only tools", run_bare(sh("codex --anything"), TMP_MAIN), 0)
+check("default config: codex stays launcher-only", run_bare(sh("codex --anything"), TMP_MAIN), 2)
+check("default config: grok stays launcher-only", run_bare(sh("grok -p hi"), TMP_MAIN), 2)
 
 
 # --- wrongly typed config entries keep the safe defaults (Codex P2 on PR #40)
