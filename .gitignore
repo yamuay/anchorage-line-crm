@@ -20,3 +20,7 @@ proline-broadcast-drafts*.json
 # 作業中に作るSQL（データベースの定義 migrations/ だけを管理する）
 *.sql
 !migrations/*.sql
+
+# Claude Code の個人設定とキャッシュ
+.claude/settings.local.json
+__pycache__/

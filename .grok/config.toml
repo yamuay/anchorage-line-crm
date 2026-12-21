@@ -1,0 +1,4 @@
+# アンカレ・ステップ（anchorage-line-crm）のプロジェクト用 Grok 設定。
+# Grok は伏せた要約（# SANITIZED SUMMARY）の批評だけに使う。scripts/run-grok-critique.ps1 は
+# リポジトリの外の空のフォルダで起動するので、この設定もリポジトリのファイルも読まれない。
+# MCP サーバーは渡さない。

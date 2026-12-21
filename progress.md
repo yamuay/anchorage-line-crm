@@ -1,0 +1,49 @@
+# progress — セッションの記録
+
+> セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
+> 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
+
+## OPS-001 Codex レビュー A4（PASS）と軽い指摘への対応 — Claude 2026-12-21
+
+> Ryota 2026-12-21「上限を10回にして続けてください。」
+
+- **Codex 呼び出し**: OPS-001-A2（2/10、ランチャーの不具合で NOT RUN）、A3（3/10、FAIL）、A4（4/10、`d7230e6`、パッチ SHA-256 `2f27e72ad595b710947208b5418f792f80a15a6d76fe4513d0683c2e50e45810`、**PASS**、P2 3 件）、A5（5/10、`b76d92a`、パッチ SHA-256 `7694f03e70ba044015cc5ae00207a120fc26aa45ff48b2807e721f87e2327ab9`、**PASS**、P2 2 件）。要約は `review_feedback/OPS-001_A3_summary.md`・`OPS-001_A4_summary.md`・`OPS-001_A5_summary.md`
+- **A5 の P2 への対応（レビューしていない）**: CLAUDE.md と team-cycle.md の書き方を「Claude の解釈。持ち主の確認待ち」にそろえた。この記録にレビューしたコミットとパッチの SHA-256 を足した
+- **変更ファイル**: `.claude/commands/team-cycle.md`・`CLAUDE.md`（3 往復の決まりを 10 回の上限に置きかえたと明記）、`scripts/test-launchers.ps1`（上限を AST で確かめる）、`review_feedback/OPS-001_A3_summary.md`（独立性の限界）
+- **自分の解釈で決めたこと**: 「上限を10回にして続けて」は、STEP-003 が 4 回使ったあとの指示なので、「3 往復で止める」決まりも外す意味と解釈した。持ち主に報告する。
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS
+- **NOT RUN**: `scripts/test-launchers.ps1`（クラウドに PowerShell が無い。CI の Windows ジョブで回る）、A4 のあとの修正の Codex レビュー
+- **人が確かめる項目**: (1) `main` のルールセット (2) 3 往復の決まりを外した解釈でよいか
+
+## OPS-001 Codex レビュー A1 の指摘への対応 — Claude 2026-12-21
+
+> Ryota 2026-12-21「レビュー体制の PR 1 と PR 15 を確認して」、決定カードで「PC で Codex を動かす」を選択。
+
+- **Codex 呼び出し**: OPS-001-A1（1/4）、判定 FAIL（P1 5・P2 2）。要約は `review_feedback/OPS-001_A1_summary.md`
+- **変更ファイル**: `.claude/hooks/guard.py`・`test_guard.py`（設定が無くても codex・grok はランチャー専用）、`.claude/settings.json`（ask の追加）、`scripts/run-codex-review.ps1`（プロジェクトの MCP も止める、確かめてからフォルダを作る）、`scripts/run-grok-critique.ps1`、`.claude/commands/team-cycle.md`・`CLAUDE.md`（原文は PC に、公開は要約だけ）、`.github/workflows/ci.yml`、`README.md`
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS、`npm test` 98 件 PASS（Node 22）
+- **NOT RUN**: `scripts/test-launchers.ps1`（CI の Windows ジョブで回る）、A1 のあとの変更の Codex レビュー（A2）
+- **人が確かめる項目**: (1) GitHub の `main` のルールセット（PR 必須・force push 禁止） (2) A2 の結果
+
+## OPS-001 Codex・Grok のレビュー体制 — Claude 2026-12-20
+
+> Ryota 2026-12-20「anchorage-smash-studio のように Codex や Grok でもレビューするようにハーネス体制を組んでください」。ブランチ `ops-001-review-harness`。
+
+- **変更ファイル**: `CLAUDE.md`、`AGENTS.md`、`docs/MERGE_PROCEDURE.md`、`progress.md`、`feature_list.json`、`.claude/`（settings・guard・session_start・team-cycle・concept-brief）、`.codex/config.toml`、`.grok/config.toml`、`scripts/run-codex-review.ps1`・`run-grok-critique.ps1`・`launcher-common.ps1`・`list-codex-mcp-servers.py`・`test-launchers.ps1`、`.github/`（CI・PR の書式）、`README.md`、`.gitignore`、`package.json`（test の書き方）
+- **しくみ**: anchorage-smash-studio の `docs/harness/install.py` でテンプレートを入れ、ランチャー 2 本と `/team-cycle` を写して、このプロジェクト用（npm test、LINE・D1・個人情報の重点、Codex に MCP を渡さない）に書き換えた。
+- **自分の解釈で決めたこと**: `npm test` の `node --test test/` が Node 22 ではフォルダを読めず失敗したので、`node --test "test/*.test.js"` に直した（Windows でも同じ書き方で動く）。自動マージは「いいえ」（持ち主が決めるまで）。deploy・本番 D1・secret は settings の ask（毎回たずねる）。凍結ファイルは無し。Grok に渡さないものに「お客様の情報（名前・LINE のユーザー ID・トークの文面）」を足した。
+- **PASS**: `python3 .claude/hooks/test_guard.py`（Linux, ALL PASS）、`npm test`（Node 22, 62 件 PASS）、guard の手動確認（codex・grok の直接起動、main への push、gh pr merge が止まり、ランチャーと npm test は通る）
+- **NOT RUN**: `scripts/test-launchers.ps1`（Windows で。CI の launchers ジョブで回る）、実際の Codex・Grok の起動（PC で確かめる）
+- **人が確かめる項目**: (1) GitHub の Codex 連携がこのリポジトリに入っているか（`@codex review` に返事が来るか） (2) 自動マージを許すか (3) `main` のブランチ保護を入れるか
+
+## <作業 ID> <ひとことの題> — <担当> <YYYY-MM-DD>
+
+> 持ち主の指示（日付と言葉をそのまま）。ブランチ `<名前>`（PR #<番号>）。
+
+- **変更ファイル**:
+- **しくみ**:
+- **自分の解釈で決めたこと**:
+- **PASS**: （実行した確認と、コマンド・対象のバージョン）
+- **NOT RUN**: （実行していない確認と、その理由）
+- **レビューの指摘と対応**:
+- **人が確かめる項目**: (1) (2) (3)
