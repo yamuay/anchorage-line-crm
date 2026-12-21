@@ -2,9 +2,12 @@ name = "anchorage-line-crm"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# 公開URL：crm.anchorage.asia（従来の workers.dev のURLも残す）
+# 公開URL：step.anchorage.asia（正）。crm.anchorage.asia は step への転送用に残す（/webhook だけは転送せずそのまま処理）
 workers_dev = true
-routes = [{ pattern = "crm.anchorage.asia", custom_domain = true }]
+routes = [
+  { pattern = "step.anchorage.asia", custom_domain = true },
+  { pattern = "crm.anchorage.asia", custom_domain = true },
+]
 
 # 5分おきにステップ配信の送信待ちを処理
 [triggers]
@@ -19,7 +22,9 @@ database_id = "325d1131-dacc-4e78-a613-cfca2a4cb73a"
 LINE_OA_ID = "@anchoragekick"
 TZ_OFFSET_MIN = "540"
 # 定期実行（cron）の送信でも画像・クーポンのURLを作れるように固定
-PUBLIC_URL = "https://crm.anchorage.asia"
+PUBLIC_URL = "https://step.anchorage.asia"
+# 旧URL。ここに来たリクエストは PUBLIC_URL へ 301 で転送する（LINE の Webhook は転送を追わないので /webhook は除く）
+LEGACY_HOSTS = "crm.anchorage.asia"
 
 # 秘密情報は `wrangler secret put` で登録：
 #   LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, ADMIN_PASSWORD

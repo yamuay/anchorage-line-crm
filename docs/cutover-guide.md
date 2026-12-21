@@ -35,10 +35,10 @@
 
   | 店舗 | 新しいURL |
   |---|---|
-  | 大橋 | https://crm.anchorage.asia/j/ohashi |
-  | 博多 | https://crm.anchorage.asia/j/hakata |
-  | 荒江 | https://crm.anchorage.asia/j/arae |
-  | 長浜 | https://crm.anchorage.asia/j/nagahama |
+  | 大橋 | https://step.anchorage.asia/j/ohashi |
+  | 博多 | https://step.anchorage.asia/j/hakata |
+  | 荒江 | https://step.anchorage.asia/j/arae |
+  | 長浜 | https://step.anchorage.asia/j/nagahama |
 
   このQRは本番アカウントを開きます。CRMが申込に答えるのは切替後なので、**掲示の差し替えは切替当日**に行います
 - [ ] ホームページ・Instagram・Googleマップ・チラシなどに、プロラインのURL（`autosns.jp` や `liff.line.me` を含むもの）がないか確かめる。あれば差し替え先をClaudeに聞く
@@ -127,7 +127,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 
 1. LINE Developers の「Messaging API設定」で、Webhook URLを次のように変える
 
-   `https://crm.anchorage.asia/webhook`
+   `https://step.anchorage.asia/webhook`
 2. 「検証」を押し、成功と出ることを確かめる
 3. 「Webhookの利用」がオンになっていることを確かめる
 4. LINE公式アカウントの管理画面の「応答設定」で、あいさつメッセージと応答メッセージがオフになっていることを確かめる（オンだと返信が二重になります）
@@ -171,7 +171,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 | 入会完了の処理 | プロラインでシナリオ移動 | 友だち詳細の「入会完了」で店舗のボタンを押す |
 | 一斉配信 | プロライン | 管理画面の「一斉配信」 |
 
-管理画面：https://crm.anchorage.asia/admin
+管理画面：https://step.anchorage.asia/admin
 
 ---
 
@@ -223,7 +223,9 @@ node scripts/link-menus.mjs --read <トークンの一時ファイル> --out imp
 node scripts/fetch-followers.mjs <新しい書き出し> <トークンの一時ファイル> import-data/followers-0106
 
 # 2. 集計を確認 → SQLを作る（--until はプロラインの配信を止めた時刻）
-node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --match import-data/followers-0106/match.json --menus import-data/menus/menus.json --out import-data/cutover
+#    画面で編集したシナリオを先に書き出す（編集後の位置から再開するため。省略すると止まる）
+npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios.json
+node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --match import-data/followers-0106/match.json --scenarios import-data/scenarios.json --menus import-data/menus/menus.json --out import-data/cutover
 
 # 3. 増えた履歴だけを追加
 node scripts/import-proline.mjs <新しい書き出し> --chunks import-data/chunks-0106 --prefix 20270106 --after import-data/chunks --match import-data/followers-0106/match.json --objects <新しい補足>

@@ -1,7 +1,9 @@
 // 切替当日に使うSQLを作る（このスクリプト自体は通信も書き込みもしない）。画面には件数だけを出す
 // 使い方:
-//   node scripts/cutover.mjs <書き出し.json> --until "2027-01-06 09:00" --match <match.json> [--menus <menus.json>] [--out import-data/cutover]
+//   node scripts/cutover.mjs <書き出し.json> --until "2027-01-06 09:00" --match <match.json> --scenarios <scenarios.json> [--menus <menus.json>] [--out import-data/cutover]
 //     --until  プロラインの配信を止めた日時（日本時間）。これ以降の予定だけをCRMで再開する
+//     --scenarios  画面で編集したシナリオ。直前に次で書き出す（編集後の位置から再開するために必要）
+//       npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios.json
 //     --menus  link-menus.mjs --read の結果。お客様に今表示されているメニューを引き継ぐ
 // できるファイル（この順に流す）:
 //   1-clear-test.sql  テスト用のデータを消す（取り込んだプロラインの履歴とリッチメニューの登録は残す）
@@ -19,11 +21,13 @@ const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1
 const die = (m) => { console.error(m); process.exit(1); };
 const json = (f) => (f ? JSON.parse(readFileSync(f, 'utf8')) : {});
 const until = parseJst(opt('--until')), out = opt('--out');
-if (!args[0] || args[0].startsWith('--') || until == null || !opt('--match')) die('使い方はこのファイルの先頭を見てください');
+if (!args[0] || args[0].startsWith('--') || until == null || !opt('--match') || !opt('--scenarios')) die('使い方はこのファイルの先頭を見てください');
 const data = json(args[0]), match = json(opt('--match'));
+const scenarios = json(opt('--scenarios'))[0]?.results;
+if (!Array.isArray(scenarios)) die('--scenarios のファイルが正しくありません。書き出し直してください');
 const newest = Object.values(data.rooms).flat().reduce((a, m) => Math.max(a, parseJst(m.created_at) || 0), 0);
 const r = convertAll(data, { idMap: match.idMap, extra: match.extra });
-const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), now: Date.now() });
+const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now() });
 const count = (l, f) => l.reduce((a, x) => { const k = f(x); a[k] = (a[k] || 0) + 1; return a; }, {});
 console.log(JSON.stringify({
   履歴の最新: new Date(newest + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' '),
@@ -32,6 +36,7 @@ console.log(JSON.stringify({
   再開する人: new Set(c.held.map((h) => h.user_id)).size, 再開するシナリオ: count(c.held, (h) => h.scenario),
   IDがなく再開できない人: c.noId, 店舗が未決定のメンバー: c.users.filter((u) => u.member && !u.blocked && !u.store).length,
 }, null, 2));
+if (c.off.length) console.error(`注意: 停止中のシナリオがあります（番号 ${c.off.join('、')}）。有効にするまで、途中の人にも送られません`);
 if (newest < until - 24 * 3600e3) console.error('注意: 書き出しが --until より1日以上古いため、本番では使わず取り直してください');
 if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);

@@ -1,5 +1,5 @@
 // プロラインの過去の一斉配信を、CRMの下書きとして取り込む
-// 使い方: node scripts/import-drafts.mjs <drafts.json> --media <保存先フォルダ> [--base https://crm.anchorage.asia] [--apply [--local]]
+// 使い方: node scripts/import-drafts.mjs <drafts.json> --media <保存先フォルダ> [--base https://step.anchorage.asia] [--apply [--local]]
 //   JSONの形: { drafts: [{ proline_id, title, sent_at, bubbles: [{type:'text',text} | {type:'image',url} | {type:'video',url}] }] }
 //   --apply なし: 画像・動画の保存とSQLの作成だけ。--apply: R2へ保存し、D1へ登録する（同じものは二重に入らない）
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { cleanBubbles, FIELDS } from '../src/broadcast.js';
 
 const ex = promisify(execFile), args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; };
-const dir = opt('--media'), base = opt('--base', 'https://crm.anchorage.asia');
+const dir = opt('--media'), base = opt('--base', 'https://step.anchorage.asia');
 if (!args[0] || !dir) { console.error('使い方はこのファイルの先頭を見てください'); process.exit(1); }
 const { drafts } = JSON.parse(readFileSync(args[0], 'utf8'));
 mkdirSync(dir, { recursive: true });

@@ -9,6 +9,7 @@ import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
 import { sendScheduled } from './extras.js';
 import { openLink } from './links.js';
+import { inflowCallback, openInflow } from './inflow.js';
 
 const S3_BASE = 'https://autolinejp.s3.amazonaws.com/u6iW0tc8ZM/';
 
@@ -19,6 +20,13 @@ export default {
     const line = new Line(env.LINE_CHANNEL_ACCESS_TOKEN);
     const engine = new Engine(env, line);
     const p = url.pathname;
+
+    // 旧URL（crm.anchorage.asia）→ 正URL（step.anchorage.asia）へ 301。パスとクエリはそのまま。
+    // LINE の Webhook は転送を追わないため、/webhook だけは旧URLでもそのまま処理する。
+    const moved = legacyRedirect(url, env);
+    if (moved && p !== '/webhook') return Response.redirect(moved, 301);
+
+    if (p === '/') return Response.redirect(`${url.origin}/admin`, 302);
 
     if (p === '/webhook' && req.method === 'POST') {
       const body = await req.text();
@@ -41,6 +49,11 @@ export default {
       const kw = Object.keys(KEYWORDS).find((k) => k.includes(STORES[j[1]].tag) && k.startsWith('メンバー登録申込'));
       return Response.redirect(`https://line.me/R/oaMessage/${encodeURIComponent(env.LINE_OA_ID)}/?${encodeURIComponent(kw)}`, 302);
     }
+
+    // 流入リンク：LINEログインで本人を確かめてからタグを付ける
+    if (p === '/f/callback') return inflowCallback(req, env, engine);
+    const f = p.match(/^\/f\/(\w{8})$/);
+    if (f) return openInflow(req, env, engine, f[1]);
 
     // クリック計測用の短いURL
     const l = p.match(/^\/l\/(\w{8})(?:\/([\w-]{1,40}))?$/);
@@ -69,6 +82,16 @@ export default {
     })());
   },
 };
+
+// 旧ホストへのリクエストなら、正URLでの同じパス・クエリを返す（それ以外は null）
+export function legacyRedirect(url, env) {
+  const legacy = String(env.LEGACY_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (!legacy.includes(url.hostname.toLowerCase())) return null;
+  let target;
+  try { target = new URL(env.PUBLIC_URL); } catch { return null; }
+  if (target.hostname.toLowerCase() === url.hostname.toLowerCase()) return null;
+  return `${target.origin}${url.pathname}${url.search}`;
+}
 
 async function serveMedia(req, env, file) {
   if (!/^[\w.-]+$/.test(file)) return new Response('bad', { status: 400 });
