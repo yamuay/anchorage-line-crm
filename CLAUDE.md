@@ -49,6 +49,7 @@ PC の作業フォルダ（持ち主の PC の anchorage-line-crm）は、ほか
 
 - `.claude/settings.json`: 許可する操作（allow）、毎回たずねる操作（ask: deploy・本番 D1・secret）、止める操作（deny）。
 - `.claude/hooks/guard.py`: `main` の上での編集、`main` への push、force push、rebase、reset、tag、決まった形以外の PR のマージ（`gh pr merge <番号> --repo github.com/yamuay/anchorage-line-crm --merge --match-head-commit <SHA>` か `gh api --hostname github.com -X PUT repos/yamuay/anchorage-line-crm/pulls/<番号>/merge -f merge_method=merge -f sha=<SHA>` の 1 行だけを、コマンド全体がそのとおりのときだけ通す（ラッパー・前置き・パイプ・連結・xargs・引用符は止める）。`guard_config.json` の `claude_merges_prs`・`merge_repo`。guard が確かめられなかったマージらしい操作は止める側に倒す。PC では `gh pr merge` を settings の allow に入れないので、毎回たずねられる）、受け入れフラグを立てること、`codex`・`grok` の直接起動を止める。設定は `.claude/hooks/guard_config.json`。
+- guard のフックは `onFailure: "block"`（Claude Code v2.1.295 以上）で、起動できない・時間切れのときは操作を止める。
 - guard は「うっかり」を止める柵で、セキュリティの境界ではない。guard を変えたら `py -3 .claude/hooks/test_guard.py` を回す。`.claude/` と `scripts/run-*.ps1` を変える PR は、必ずレビューを通す。
 - guard に止められたら、すり抜ける方法を探さない。止められた操作と理由を持ち主に伝える。
 - 元の仕組み: `yamuay/anchorage-smash-studio` の `docs/harness/`。

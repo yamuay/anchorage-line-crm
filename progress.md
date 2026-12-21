@@ -11,8 +11,9 @@
 - **自分の解釈で決めたこと**: (1) マージはマージコミットだけ、先頭の SHA を必ず指定（squash・rebase・`--admin`・自動マージ・ブランチ削除は通さない） (2) マージしてよいのは、Codex が先頭の SHA そのものを PASS したときだけ（A1 指摘3 で「文書だけなら可」の例外をやめた） (3) Claude の権限を広げる PR は、持ち主の確認がないとマージしない (4) 本番への反映は、これまでどおり毎回持ち主に確かめる (5) 既定の設定（`guard_config.json` が無いとき）はマージを止めたまま
 - **Codex 呼び出し**: OPS-002-A1（1/10、`9aec9ab`、パッチ SHA-256 `37b5ac9dd9683cf277c4cea88900db615811629c09f78c66c2a0e387309856f2`）FAIL（P1 3・P2 1）。要約は `review_feedback/OPS-002_A1_summary.md`。直して A2 へ
 - **Codex 呼び出し**: OPS-002-A2（2/10、`ce85ed0`、パッチ SHA-256 `0b69c0042feaefd069b72672d570d6fd8bb395ad88610050b477edc0509e578e`）FAIL（P1 3・P2 1）。A1 の 3・4 は RESOLVED。要約は `review_feedback/OPS-002_A2_summary.md`。直して A3 へ
-- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（A2 のあと。マージの形のテスト: 通す 2・止める 46・設定が無い／違うとき止める 8・本番の設定 2・止める側に倒す・読めない要求 7）
-- **NOT RUN**: A1 のあとの修正の Codex レビュー（A2）、`scripts/test-launchers.ps1`（変えていない。CI で回る）
+- **Codex 呼び出し**: OPS-002-A3（3/10、`9c9306d`、パッチ SHA-256 `e20a6937263cb0afece44178d4026c185c9fb7a411ecef53f8bcff709c32888b`）FAIL（P1 3・P2 2）。A2 の 1・2・4 と A1 の 1 は RESOLVED。要約は `review_feedback/OPS-002_A3_summary.md`
+- **PASS**: `python3 .claude/hooks/test_guard.py` ALL PASS（Linux、A3 のあと）。`9c9306d` では Ryota の PC（Windows、Python 3.12.10）でも ALL PASS（PASS 531 行・FAIL 0 行）
+- **NOT RUN**: A3 のあとの修正の Codex レビュー（A4）。`scripts/test-launchers.ps1` は変えていない（CI で回る）
 - **人が確かめる項目**: (1) 上の (2)(3) の決め方でよいか (2) この PR 自体は権限を広げる変更なので、マージの前に持ち主に確かめる
 
 ## OPS-001 Codex レビュー A4（PASS）と軽い指摘への対応 — Claude 2026-12-21

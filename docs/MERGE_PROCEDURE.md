@@ -45,6 +45,7 @@
   - PC: `gh pr merge <番号> --repo github.com/yamuay/anchorage-line-crm --merge --match-head-commit <SHA>`（settings の allow には入れないので、PC では毎回たずねられる）
   - クラウド（`gh pr` が使えないところ）: `gh api --hostname github.com -X PUT repos/yamuay/anchorage-line-crm/pulls/<番号>/merge -f merge_method=merge -f sha=<SHA>`
   - **コマンド全体を、この 1 行そのままで実行する**（ホスト github.com・リポジトリ・方法・SHA を固定。guard は、コマンドの文字列全体がこのとおりのときだけ通す。`bash -c` などのラッパー、環境変数の前置き、パイプ、`&&` での連結、`xargs`、引用符、余分な空白、ほかのオプション・`-F` は止める。Codex OPS-002-A1 指摘1、A2 指摘1・2）
+  - このリポジトリはマージキューを使わない。ルールセットでマージキューを必須にしたら、CLI の形は使わない（`gh` がキューに入れたり自動マージにしたりするため。Codex OPS-002-A3 指摘4）。クラウドでも PC でも、API の形を先に使う
   - guard は「うっかり」を止める柵で、セキュリティの境界ではない。本当の境界は、GitHub の `main` のルールセット（PR 必須・force push 禁止）と、トークンの権限
 - **マージしてよいのは、Codex が、いまの先頭の SHA そのもの（またはそこまでの差分のパッチ）をレビューして PASS（P0・P1 が残っていない）のときだけ。** PASS のあとに 1 つでもコミットが増えたら（文書や記録だけでも）、マージせずに手順 2 へ戻り、増えた差分をレビューに通す（Codex OPS-002-A1 指摘3）。
 - レビューの記録（`review_feedback/<ID>_A<n>_summary.md`）に、PR の番号・ベース・レビューした先頭の SHA を書き、マージで指定する SHA と同じことを確かめる

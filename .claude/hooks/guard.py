@@ -975,16 +975,23 @@ def check_launcher_only(exe: str, args: list[str]) -> None:
 MERGE_WORD_RE = re.compile(r"merge", re.I)
 
 
+def _merge_like(raw: str) -> bool:
+    """`merge` in the raw text, or a JSON \\u escape that could hide it (OPS-002, Codex A3 #2)."""
+    return bool(MERGE_WORD_RE.search(raw) or "\\u" in raw)
+
+
 def main() -> None:
-    raw = sys.stdin.read()
+    raw = ""
     try:
+        raw = sys.stdin.read()
         data = json.loads(raw)
-        if not isinstance(data, dict):
-            raise ValueError("payload is not an object")
+        if not isinstance(data, dict) or not isinstance(data.get("tool_name", ""), str) \
+                or not isinstance(data.get("tool_input") or {}, dict):
+            raise ValueError("payload does not have the expected shape")
         tool = data.get("tool_name", "")
     except Exception:
         # unreadable payload: fail open, except when it mentions a merge (OPS-002, Codex A2 #3)
-        if MERGE_WORD_RE.search(raw):
+        if _merge_like(raw):
             block("BLOCKED: the guard could not read this request and it mentions a merge, so "
                   "it is refused (fail closed).")
         return
@@ -997,7 +1004,7 @@ def main() -> None:
         raise
     except Exception:
         # fail open, except for a shell request that mentions a merge in any form (OPS-002, Codex A1 #2, A2 #3)
-        if tool in SHELL_TOOLS and MERGE_WORD_RE.search(raw):
+        if tool in SHELL_TOOLS and _merge_like(raw):
             block("BLOCKED: the guard could not check this merge-like command, so it is refused "
                   "(fail closed). Use the exact merge form in docs/MERGE_PROCEDURE.md.")
         return

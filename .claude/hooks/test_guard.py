@@ -735,5 +735,14 @@ check("fail open: invalid JSON without merge", run_raw_with_config(MERGE_ON, 'no
 check("fail closed: unparsable shell request mentioning MERGE in other case",
       run_with_config(MERGE_ON, {"tool_name": "Bash", "tool_input": {"command": ["curl", "-X", "PUT", "https://x/pulls/1/MERGE"]}}, TMP_MAIN), 2)
 
+# Codex OPS-002-A3 #2: wrong-shaped payloads and escaped spellings fail closed; the hook blocks on failure
+check("fail closed: list-valued tool_name mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": ["Bash"], "tool_input": {"command": "gh pr merge 1"}}', TMP_MAIN), 2)
+check("fail closed: string tool_input mentioning merge", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": "gh pr merge 1"}', TMP_MAIN), 2)
+check("fail closed: unreadable request with a \\u escape", run_raw_with_config(MERGE_ON, '{"tool_name": "Bash", "tool_input": {"command": "gh pr m\\u0065rge 1"', TMP_MAIN), 2)
+check("fail open: wrong-shaped request without merge", run_raw_with_config(MERGE_ON, '{"tool_name": ["Bash"], "tool_input": {"command": "git status"}}', TMP_MAIN), 0)
+with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as _f:
+    _hooks = [h for m in json.load(_f)["hooks"]["PreToolUse"] for h in m["hooks"] if "guard.py" in h.get("command", "")]
+check("project config: the guard hook blocks when it fails (onFailure)", [h.get("onFailure") for h in _hooks], ["block"])
+
 print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
 sys.exit(1 if fails else 0)
