@@ -48,6 +48,16 @@ Check 'launcher has no -Model parameter' ($launcherSrc -cmatch '\[string\]\$Mode
 Check 'attempt cap is 10 (owner 2026-12-21)' ($launcherSrc -cmatch 'ValidateRange\(1, 10\)\]\[int\]\$Attempt') 'True'
 Check 'launcher builds args only via Get-CodexExecArgs' ($launcherSrc -cmatch 'Get-CodexExecArgs \$disable \$repo \$result') 'True'
 
+# --- every launcher script parses (a stray comma once broke run-codex-review.ps1) and is ASCII-only
+# (Windows PowerShell 5.1 reads BOM-less UTF-8 as the ANSI code page)
+foreach ($s in @('run-codex-review.ps1', 'run-grok-critique.ps1', 'launcher-common.ps1', 'test-launchers.ps1')) {
+  $f = Join-Path $PSScriptRoot $s
+  $tok = $null; $errs = $null
+  [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tok, [ref]$errs)
+  Check "$s parses without errors" (@($errs).Count) '0'
+  Check "$s is ASCII-only" (@([IO.File]::ReadAllBytes($f) | Where-Object { $_ -gt 127 }).Count) '0'
+}
+
 # --- TOML reading through the real parser
 $tmp = Join-Path $env:TEMP ('anchorage-line-crm-launcher-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($tmp)

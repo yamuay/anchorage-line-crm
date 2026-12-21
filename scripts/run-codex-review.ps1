@@ -20,7 +20,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)][ValidatePattern('^[A-Z]+(-[A-Z0-9]+)+$')][string]$FeatureId,
-  [Parameter(Mandatory = $true)][ValidateRange(1, 10)][int]$Attempt  # cap raised 4 -> 10 by the owner (Ryota 2026-12-21: "上限を10回にして続けてください。"),
+  [Parameter(Mandatory = $true)][ValidateRange(1, 10)][int]$Attempt,  # cap raised 4 -> 10 by the owner (Ryota, 2026-12-21)
   [Parameter(Mandatory = $true)][string]$PromptFile,
   [string]$OutDir = (Join-Path $env:TEMP 'anchorage-line-crm-codex-review')
 )
