@@ -79,9 +79,10 @@ export default {
       try { await sendScheduled(engine); await engine.processDue(); await startDue(engine); busy = await runPending(engine); } finally {
         // 一斉配信の途中や、配信が重なったときは、履歴の取り込みを次の回に回す
         if (!busy && engine.db.count < 38) await runImport(env);
-        await cleanLoginFailures(env.DB, Date.now()).catch((e) => console.error('login cleanup', e?.message || e));
       }
     })());
+    // 取り込みや配信が失敗しても、ログイン失敗の記録の掃除は別に行う（Codex STEP-003-A2 指摘5）
+    ctx.waitUntil(cleanLoginFailures(env.DB, Date.now()).catch((e) => console.error('login cleanup', e?.message || e)));
   },
 };
 

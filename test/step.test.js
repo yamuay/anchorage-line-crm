@@ -191,6 +191,8 @@ test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまと�
   assert.equal(clientKey(rq('a:b', '2001:DB8:0:1::5')), '2001:db8:0:1::/64');
   assert.equal(clientKey(rq('a:b', '2001:db8:0:1:aaaa:bbbb:cccc:dddd')), '2001:db8:0:1::/64');
   assert.equal(clientKey(rq('a:b', '::1')), '0:0:0:0::/64'); assert.equal(clientKey(rq('a:b')), 'none'); assert.equal(clientKey(rq('a:b', 'x<y')), 'none');
+  assert.equal(clientKey(rq('a:b', '::ffff:192.0.2.1')), '192.0.2.1'); assert.equal(clientKey(rq('a:b', '::ffff:c000:201')), '192.0.2.1');
+  for (const bad of ['999.0.0.1', '2001:db8:0:1', '2001:db8::1::2', ':::1']) assert.equal(clientKey(rq('a:b', bad)), 'none', bad);
   // D1 が読めないときも、正しいパスワードなら入れる
   const broken = { prepare: (sql) => (/login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('D1 down'); }, run: async () => { throw new Error('D1 down'); } }) } : s.env.DB.prepare(sql)) };
   assert.equal((await login(rq('a:o:w', '198.51.100.1'), s.env, broken, s.now)).me.role, 'owner');
@@ -204,4 +206,33 @@ test('ログイン制限：同時の失敗も数える／IPv6 は /64 でまと�
   s.now += LOGIN_LIMIT.windowMs; await cleanLoginFailures(s.env.DB, s.now);
   assert.equal(s.q('SELECT COUNT(*) AS n FROM login_failures')[0].n, 0);
   assert.equal((await login(rq('a:o:w', '192.0.2.9'), s.env, s.env.DB, s.now)).me.role, 'owner');
+});
+
+test('ログイン制限：上限ちょうどで同時に来ても超えない／新しい接続元の上限も同時に超えない／書き込みの失敗でも入れる／成功は枠を返す（STEP-003 A2 の指摘）', async () => {
+  const { login, LOGIN_LIMIT } = await import('../src/staff.js');
+  const s = setup(1);
+  const rq = (auth, ip) => new Request('https://crm.example/admin', { headers: { authorization: `Basic ${btoa(auth)}`, 'cf-connecting-ip': ip } });
+  // 残り 1 回のところへ 3 つ同時：パスワードを確かめられるのは 1 つだけ
+  s.exec(`INSERT INTO login_failures VALUES ('203.0.113.7', 9, ${s.now})`);
+  const r = await Promise.all([1, 2, 3].map((i) => login(rq('a:x' + i, '203.0.113.7'), s.env, s.env.DB, s.now)));
+  assert.equal(r.filter((x) => x.locked).length, 2); assert.equal(r.filter((x) => 'me' in x).length, 1);
+  // 失敗中の接続元が 29 のところへ、新しい接続元が 2 つ同時：枠が取れるのは 1 つだけ
+  s.exec('DELETE FROM login_failures');
+  for (let i = 0; i < LOGIN_LIMIT.maxKeys - 1; i++) s.exec(`INSERT INTO login_failures VALUES ('10.0.1.${i}', 1, ${s.now})`);
+  const two = await Promise.all(['192.0.2.20', '192.0.2.21'].map((ip) => login(rq('a:bad', ip), s.env, s.env.DB, s.now)));
+  assert.equal(two.filter((x) => x.locked).length, 1);
+  assert.equal(s.q(`SELECT COUNT(*) AS n FROM login_failures WHERE count > 0 AND first_at > ${s.now - LOGIN_LIMIT.windowMs}`)[0].n, LOGIN_LIMIT.maxKeys);
+  // 読めるが書けないとき：制限なしで確かめる（まちがいは 401、正しければ入れる）
+  const ro = { prepare: (sql) => (/INSERT INTO login_failures|UPDATE login_failures/.test(sql) ? { bind: () => ({ first: async () => { throw new Error('write failed'); }, run: async () => { throw new Error('write failed'); } }) } : s.env.DB.prepare(sql)) };
+  assert.equal((await login(rq('a:bad', '198.51.100.3'), s.env, ro, s.now)).me, null);
+  assert.equal((await login(rq('a:o:w', '198.51.100.3'), s.env, ro, s.now)).me.role, 'owner');
+  // 正しいログインは枠を返す（数は増えない）。掃除で count 0 の行は消える
+  s.exec('DELETE FROM login_failures');
+  await login(rq('a:bad', '198.51.100.9'), s.env, s.env.DB, s.now);
+  for (let i = 0; i < 5; i++) assert.equal((await login(rq('a:o:w', '198.51.100.9'), s.env, s.env.DB, s.now)).me.role, 'owner');
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='198.51.100.9'")[0].count, 1);
+  await login(rq('a:o:w', '198.51.100.10'), s.env, s.env.DB, s.now);
+  assert.equal(s.q("SELECT count FROM login_failures WHERE ip='198.51.100.10'")[0].count, 0);
+  const { cleanLoginFailures } = await import('../src/staff.js'); await cleanLoginFailures(s.env.DB, s.now);
+  assert.equal(s.q("SELECT COUNT(*) AS n FROM login_failures WHERE ip='198.51.100.10'")[0].n, 0);
 });

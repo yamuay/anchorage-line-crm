@@ -18,58 +18,80 @@ export async function authenticate(req, env, db) {
 }
 
 // パスワードの総当たりを止める（STEP-003）。同じ接続元から15分に10回まちがえたら、その回の始まりから15分ログインできない。
-// - 失敗したときだけ D1 に書く。成功しても記録は消さない（正しいパスワードを混ぜて数え直させない）
-// - 数えるのは1つの SQL でまとめて行う（同時に来た失敗も取りこぼさない。Codex A1 指摘1）
-// - IPv6 は /64 ごとにまとめる（同じ回線の中でアドレスを変えて試せないように）
-// - 15分の間に失敗している接続元が maxKeys を超えたら、多くの所からの攻撃とみなし、記録の無い接続元は
-//   パスワードを確かめる前に断る（D1 の書き込みの無料枠を守る。Codex A1 指摘3）。記録は cron で消す
-// - D1 が読めないときは、制限なしでログインの確認だけ行う（管理画面に入れなくならないように。Codex A1 指摘2）
+// - パスワードを確かめる前に、1つの SQL で「1回分の枠」を取る（同時に来ても上限を超えない。Codex A2 指摘1）。
+//   正しかったら枠を返す。まちがいだったら枠はそのまま失敗として残る
+// - 新しい接続元の枠を取るときは、15分の間に失敗している接続元の数（30まで）も同じ SQL で確かめる
+//   （同時に来ても上限を超えない。Codex A2 指摘2）。上限に達したら、多くの所からの攻撃とみなし、
+//   記録の無い接続元はパスワードを確かめずに断る。解除は cron で期限切れが消えるのを待つか、
+//   Cloudflare の D1 の画面で DELETE FROM login_failures を実行する（docs/cutover-guide.md）
+// - IPv6 は /64 ごとにまとめ、IPv4 を IPv6 で書いた形（::ffff:a.b.c.d）は IPv4 として扱う
+// - D1 が読み書きできないときは、制限なしでパスワードの確認だけ行う（ログに出す）
 export const LOGIN_LIMIT = { max: 10, windowMs: 15 * 60e3, maxKeys: 30 };
 
+const v4 = (s) => { const p = s.split('.'); return p.length === 4 && p.every((x) => /^\d{1,3}$/.test(x) && +x <= 255) ? p.map(Number) : null; };
+function v6(s) {
+  if (!/^[0-9a-f:.]+$/.test(s) || (s.match(/::/g) || []).length > 1 || /:::/.test(s)) return null;
+  const last = s.lastIndexOf(':');
+  if (last < 0) return null;
+  if (s.slice(last + 1).includes('.')) { // 末尾の IPv4 を 2 グループに直す
+    const q = v4(s.slice(last + 1)); if (!q) return null;
+    s = `${s.slice(0, last + 1)}${((q[0] << 8) | q[1]).toString(16)}:${((q[2] << 8) | q[3]).toString(16)}`;
+  }
+  const parts = s.split('::');
+  const a = parts[0] ? parts[0].split(':') : [], b = parts.length > 1 && parts[1] ? parts[1].split(':') : [];
+  if (parts.length > 1 ? a.length + b.length > 7 : a.length !== 8) return null;
+  const g = parts.length > 1 ? [...a, ...Array(8 - a.length - b.length).fill('0'), ...b] : a;
+  return g.every((x) => /^[0-9a-f]{1,4}$/.test(x)) ? g.map((x) => parseInt(x, 16)) : null;
+}
 // 接続元のキー。IPv4 はそのまま、IPv6 は先頭 4 グループ（/64）。無い・読めないときは 'none'
 export function clientKey(req) {
   const ip = String(req.headers.get('cf-connecting-ip') || '').trim().toLowerCase();
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip;
-  if (/^[0-9a-f:.]+$/.test(ip) && ip.includes(':')) {
-    const [head, tail] = ip.split('::');
-    const a = head ? head.split(':') : [], b = tail ? tail.split(':') : [];
-    const groups = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
-    if (groups.length >= 4 && groups.slice(0, 4).every((g) => /^[0-9a-f]{1,4}$/.test(g))) return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
-  }
-  return 'none';
+  const a = v4(ip); if (a) return a.join('.');
+  const n = v6(ip); if (!n) return 'none';
+  if (n.slice(0, 5).every((x) => x === 0) && n[5] === 0xffff) return [n[6] >> 8, n[6] & 255, n[7] >> 8, n[7] & 255].join('.');
+  return `${n.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`;
 }
 
-const RECORD = `INSERT INTO login_failures (ip, count, first_at) VALUES (?1, 1, ?2)
+// 1回分の枠を取る。新しい接続元（期限内の行が無い）は、失敗中の接続元が maxKeys 未満のときだけ取れる。
+// 取れなければ行は返らない。?1 キー ?2 今 ?3 期間 ?4 maxKeys
+const RESERVE = `INSERT INTO login_failures (ip, count, first_at)
+  SELECT ?1, 1, ?2
+  WHERE EXISTS (SELECT 1 FROM login_failures WHERE ip = ?1 AND first_at > ?2 - ?3)
+     OR (SELECT COUNT(*) FROM login_failures WHERE first_at > ?2 - ?3 AND count > 0) < ?4
   ON CONFLICT(ip) DO UPDATE SET
     count    = CASE WHEN first_at <= ?2 - ?3 THEN 1 ELSE count + 1 END,
-    first_at = CASE WHEN first_at <= ?2 - ?3 THEN ?2 ELSE first_at END`;
+    first_at = CASE WHEN first_at <= ?2 - ?3 THEN ?2 ELSE first_at END
+  RETURNING count, first_at`;
+const RELEASE = 'UPDATE login_failures SET count = count - 1 WHERE ip = ? AND first_at = ? AND count > 0';
 
 // 戻り値: { me } ログインできた／{ me: null } 認証が必要／{ locked: 残りミリ秒 } しばらくログインできない
 export async function login(req, env, db, now) {
   const hasAuth = (req.headers.get('authorization') || '').startsWith('Basic ');
   if (!hasAuth) return { me: null }; // ブラウザが最初に聞きに来るときは、まだ数えない
   const { max, windowMs, maxKeys } = LOGIN_LIMIT, key = clientKey(req);
+  let slot;
   try {
+    // 止まっている接続元は、書き込まずに断る（止まったあとに試し続けても D1 に書かない）
     const r = await db.prepare('SELECT count, first_at FROM login_failures WHERE ip=?').bind(key).first();
-    const live = r && now - r.first_at < windowMs;
-    if (live && r.count >= max) return { locked: r.first_at + windowMs - now };
-    if (!live) {
-      const { n } = await db.prepare('SELECT COUNT(*) AS n FROM login_failures WHERE first_at > ?').bind(now - windowMs).first();
-      if (n >= maxKeys) return { locked: windowMs };
-    }
+    if (r && now - r.first_at < windowMs && r.count >= max) return { locked: r.first_at + windowMs - now };
+    slot = await db.prepare(RESERVE).bind(key, now, windowMs, maxKeys).first();
   } catch (e) {
     console.error('login limit unavailable', e?.message || e);
     return { me: await authenticate(req, env, db) };
   }
+  if (!slot) return { locked: windowMs };                                    // 多くの所からの攻撃
+  if (slot.count > max) return { locked: slot.first_at + windowMs - now };   // 同時に来た分のうち、上限を超えた分
   const me = await authenticate(req, env, db);
-  if (me) return { me };
-  try { await db.prepare(RECORD).bind(key, now, windowMs).run(); } catch (e) { console.error('login limit record failed', e?.message || e); }
+  if (me) {
+    try { await db.prepare(RELEASE).bind(key, slot.first_at).run(); } catch (e) { console.error('login limit release failed', e?.message || e); }
+    return { me };
+  }
   return { me: null };
 }
 
-// 期限の切れた記録を消す（cron から呼ぶ）
+// 期限の切れた記録と、使い終わった枠（count 0）を消す（cron から呼ぶ）
 export async function cleanLoginFailures(db, now) {
-  await db.prepare('DELETE FROM login_failures WHERE first_at <= ?').bind(now - LOGIN_LIMIT.windowMs).run();
+  await db.prepare('DELETE FROM login_failures WHERE first_at <= ? OR count <= 0').bind(now - LOGIN_LIMIT.windowMs).run();
 }
 
 // パスワードは本人に選ばせず、推測できない長さ（約119ビット）で作る。だから1回のハッシュで足り、無料プランの処理時間にも収まる
