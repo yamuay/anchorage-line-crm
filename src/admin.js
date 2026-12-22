@@ -6,11 +6,12 @@ import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
 import { InputError, control, countTarget, createBroadcast, progress, runBroadcast, saveDraft, sendTest, upload } from './broadcast.js';
 import { broadcastPage, json } from './broadcast-page.js';
-import { MAX_MEDIA, REPLY_CLIENT, REPLY_CSS, cleanMedia, mediaLabels, newNonce, operationKey } from './reply-client.js';
+import { MAX_MEDIA, cleanMedia, mediaLabels, newNonce, submitReply } from './reply.js';
+import { REPLY_CLIENT, REPLY_CSS } from './reply-client.js';
 import { changeScenario, saveScenario, testStep } from './scenario-edit.js';
 import { scenariosPage } from './scenario-page.js';
 import { login, ownerOnly } from './staff.js';
-import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
+import { keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
 import { changeRules, rulesPage } from './rules.js';
@@ -119,41 +120,24 @@ export async function handleAdmin(req, env, engine, line) {
   const um = p.match(/^\/admin\/user\/([\w-]+)$/);
   if (um) {
     const id = um[1];
-    let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
-    let draft = {};
+    let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : url.searchParams.get('pending') ? '送信の結果を確認しています。二重に届くのを防ぐため、もう一度送らずに、数十分後にこの画面を開き直してください。' : '';
+    let draft = {}; const draftMedia = () => { try { return cleanMedia(draft.media); } catch { return []; } };
     if (req.method === 'POST' && form.op === 'reply') {
       const target = await engine.getUser(id);
-      const text = (form.text || '').trim(), image = (form.image || '').trim();
-      draft = { text, image, at: form.at, nonce: form.nonce };
-      let mediaError = '';
-      try { draft.media = cleanMedia(form.media); } catch (e) { if (!(e instanceof InputError)) throw e; mediaError = e.message; }
-      const media = draft.media || [];
+      draft = { text: (form.text || '').trim(), image: (form.image || '').trim(), media: form.media, at: form.at, nonce: form.nonce };
       if (!target) flash = '';
       else if (target.blocked) flash = 'ブロックされているため送信できません。';
-      else if (mediaError) flash = mediaError;
-      else if (!text && !image && !media.length) flash = '本文を入れるか、画像・動画を選んでください。';
-      else if (media.length + (image ? 1 : 0) > MAX_MEDIA) flash = `画像・動画は、画像URLも合わせて${MAX_MEDIA}つまでです。`;
-      else if (image && !/^https:\/\/\S+$/.test(image)) flash = '画像URLは https:// で始まるものを入れてください。';
       else {
         try {
-          // 同じ操作が2回届いても、予約は1つ、LINEに届くのも1回にする
-          const key = await operationKey(form.nonce, [id, text, image, media, form.at || '']);
-          const note = async (t) => { try { await engine.log(id, 'admin', t); } catch (e) { console.error('log', e); } }; // 記録の失敗を、送信の失敗と見せない
-          if (form.at) {
-            const r = await db.prepare('INSERT INTO scheduled_messages (user_id,text,image,media,send_at,by_name,created_at,retry_key) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(retry_key) DO NOTHING').bind(id, text, image, media.length ? JSON.stringify(media) : null, checkSendAt(form.at, engine.now()), me.name, engine.now(), key).run();
-            // 予約済みの操作がもう一度届いた。取消・失敗のあとなら、予約できたと見せない
-            if (!r.meta?.changes && !['waiting', 'sending', 'sent'].includes((await db.prepare('SELECT status FROM scheduled_messages WHERE retry_key=?').bind(key).first())?.status)) { draft.nonce = ''; throw new InputError('この予約は取り消したか、失敗しています。もう一度「返信する」を押すと、新しく予約します。'); }
-            if (r.meta?.changes) await note(`予約 ${form.at} (${me.name})`);
-            return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?scheduled=1` } });
-          }
-          const msgs = await engine.replyMessages(target, { text, image, media });
-          let first = true;
-          try { await line.push(id, msgs, key); } catch (e) { if (e.status !== 409) throw e; first = false; } // 409 は、同じ操作の1回目が届いている
-          if (first) await engine.record([id], msgs, 'chat');
-          await note(`reply${first ? '' : ' 送信済みのため2回目は送らず'} (${me.name})`);
+          const r = await submitReply(engine, target, draft, me.name);
           // 再読み込みで二重に送らないよう、送信後は表示用のページへ移す
-          return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?sent=1` } });
-        } catch (e) { if (!(e instanceof InputError)) await engine.log(id, 'error', `返信: ${e.message}`); flash = `送信できませんでした。${e.message}`; }
+          const done = form.at && r.status === 'waiting' ? 'scheduled' : { sent: 'sent', sending: 'pending', waiting: 'pending' }[r.status];
+          if (done) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?${done}=1` } });
+          flash = r.status === 'cancelled' ? 'この予約は取り消してあります。' : r.error || '';
+        } catch (e) { flash = e instanceof InputError ? e.message : '処理に失敗しました。トークを確かめてから、もう一度お試しください。'; if (!(e instanceof InputError)) { console.error('reply', e?.message); draft.keep = true; } }
+        flash = `送信できませんでした。${flash}`;
+        // 結果が決まった操作は、次に押したら新しい送信にする。結果が分からないときは同じ印を残し、二重に送らない
+        if (!draft.keep) draft.nonce = '';
       }
     } else if (req.method === 'POST' && form.op === 'notify_test') {
       const target = await engine.getUser(id);
@@ -194,7 +178,7 @@ export async function handleAdmin(req, env, engine, line) {
     const ev = (await db.prepare('SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 30').bind(id).all()).results;
     const templates = (await db.prepare('SELECT title, body FROM templates ORDER BY title').all()).results;
     const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
-    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
+    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending','unknown') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
     const scenarios = await engine.scenarios();
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
@@ -213,8 +197,8 @@ export async function handleAdmin(req, env, engine, line) {
         <div class="att" id="att"></div><p id="msg" hidden></p>
         <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>
-        <script type="application/json" id="cfg">${json({ media: draft.media || [], max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
-        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+        <script type="application/json" id="cfg">${json({ media: draftMedia(), max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
+        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中（結果を確認しています）', error: '送信失敗', unknown: '届いたか不明' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
       <div class="card" id="coupons"><b>クーポン</b>
         ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
           const now = engine.now();

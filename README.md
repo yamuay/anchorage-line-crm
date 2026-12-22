@@ -46,7 +46,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
    npx wrangler secret put ADMIN_PASSWORD
    ```
-3. `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
+3. `migrations/` のうち、まだ流していないものを番号の順に流す（ALTER を含むものは1回だけ。最新は `0012_reply_media.sql`）。そのあと `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
@@ -55,10 +55,12 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 5. LINE Developers の Webhook URL を `https://…workers.dev/webhook` にして「Webhookの利用」をオン
 6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
 
-### 返信の画像・動画（STEP-012）を反映する・戻すとき
-- **反映**：先に `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間は1人あての予約送信ができません。
-- **前の版に戻す**：増えた列はそのままで動きます。ただし前の版は予約の添付を読まないので、本文だけが届きます（添付だけの予約は失敗します）。戻す前に、添付のある予約がないか確かめ、あれば友だちの画面で取り消します。
-  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL"`
+### 1人あての返信・予約送信（STEP-012、migration 0012）を反映する・戻すとき
+- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、1人あての返信と予約送信が失敗し、同じ定期実行で動くステップ配信・一斉配信も止まります。
+- **前の版に戻す**：増えた列はそのままで動きますが、前の版は添付と「送信中」の行を扱えません。戻す前に、次で残りを確かめます。
+  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at FROM scheduled_messages WHERE status='sending' OR (status='waiting' AND media IS NOT NULL)"`
+  - `waiting`（添付のある予約）は、友だちの画面で取り消します。残すと、本文だけが届くか、添付だけの予約は何も送らずに「送信済み」になります。
+  - `sending`（結果を確認中）は画面から取り消せません。15分おきに自動で確かめるので、なくなるまで待ちます（最長で約1日後に「届いたか不明」になります）。急いで戻すときは、残った人のトークを見て、届いたかを本人に確かめます。
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

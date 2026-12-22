@@ -7,7 +7,7 @@ import { handleAdmin } from './admin.js';
 import { esc, page } from './html.js';
 import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
-import { sendScheduled } from './extras.js';
+import { sendScheduled } from './reply.js';
 import { openLink } from './links.js';
 import { cleanLoginFailures } from './staff.js';
 import { inflowCallback, openInflow } from './inflow.js';

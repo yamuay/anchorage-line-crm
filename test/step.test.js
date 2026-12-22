@@ -6,7 +6,8 @@ import { Engine } from '../src/engine.js';
 import { Line } from '../src/line.js';
 import { handleAdmin } from '../src/admin.js';
 import { runPending, startDue, resolveTarget, countTarget } from '../src/broadcast.js';
-import { waiting, sendScheduled, findKeyword, monthly } from '../src/extras.js';
+import { waiting, findKeyword, monthly } from '../src/extras.js';
+import { sendScheduled } from '../src/reply.js';
 import { openLink, trackBubbles } from '../src/links.js';
 
 const T0 = Date.parse('2026-12-20T10:00:00+09:00'), H = 3600e3;
@@ -19,7 +20,7 @@ function setup(n = 0) {
   for (let i = 0; i < n; i++) ins.run(`U${i}`, `客${i}`, i % 2, ['ohashi', 'hakata'][i % 2], T0 - i * 24 * H);
   const fresh = () => { line.calls = 0; return new Engine(env, line, () => s.now); };
   const req = (path, body, { auth = 'a:o:w', json } = {}) => handleAdmin(new Request(`https://crm.example${path}`, {
-    method: body ? 'POST' : 'GET', body: body ? (json ? JSON.stringify(body) : new URLSearchParams(body)) : undefined, headers: { authorization: `Basic ${btoa(auth)}` },
+    method: body ? 'POST' : 'GET', body: body ? (json ? JSON.stringify(body) : new URLSearchParams(body.op === 'reply' ? { nonce: crypto.randomUUID(), ...body } : body)) : undefined, headers: { authorization: `Basic ${btoa(auth)}` },
   }), env, fresh(), line);
   const api = async (path, body, opt) => (await req(`/admin/broadcast/${path}`, body, { ...opt, json: true })).json();
   const bc = (bubbles, extra = {}) => api('send', { target: 'all', count: n, bubbles, nonce: crypto.randomUUID(), confirm: true, ...extra });

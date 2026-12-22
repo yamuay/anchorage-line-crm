@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fakeD1 } from './fakedb.js';
 import { Engine } from '../src/engine.js';
 import { handleAdmin } from '../src/admin.js';
-import { sendScheduled } from '../src/extras.js';
+import { sendScheduled } from '../src/reply.js';
 
 const T0 = Date.parse('2026-12-22T10:00:00+09:00');
 const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
@@ -14,13 +14,14 @@ function setup() {
   const env = s.env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
   // LINE と同じく、受け付けた再送キーがもう一度来たら 409 を返す
   const keys = new Set();
-  const line = { push: async (to, m, key) => { if (s.fail) throw new Error('LINE 400'); if (keys.has(key)) throw Object.assign(new Error('LINE 409'), { status: 409 }); if (key) keys.add(key); s.calls.push({ to, m }); if (s.lost) throw new Error('応答が届かない'); } };
+  const line = { push: async (to, m, key) => { if (s.fail) throw Object.assign(new Error('LINE 400: 秘密の中身'), { status: s.fail }); if (keys.has(key)) throw Object.assign(new Error('LINE 409'), { status: 409 }); if (key) keys.add(key); s.calls.push({ to, m }); if (s.lost) throw new Error('応答が届かない'); } };
   env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
   s.q = (x) => env.DB.raw.prepare(x).all();
   s.exec = (x) => env.DB.raw.exec(x);
+  s.line = line;
   s.engine = new Engine(env, line, () => s.now);
   s.reply = (media, extra = {}) => handleAdmin(new Request('https://crm.example/admin/user/U1', { method: 'POST', headers: { authorization: `Basic ${btoa('a:w')}` },
-    body: new URLSearchParams({ op: 'reply', text: '', media: typeof media === 'string' ? media : JSON.stringify(media), ...extra }) }), env, s.engine, line);
+    body: new URLSearchParams({ op: 'reply', text: '', nonce: crypto.randomUUID(), media: typeof media === 'string' ? media : JSON.stringify(media), ...extra }) }), env, s.engine, line);
   return s;
 }
 
@@ -57,9 +58,9 @@ test('空・多すぎる・壊れた・https でない添付は送らない', as
 });
 
 test('送信に失敗したら、選んだ添付を画面に残す', async () => {
-  const s = setup(); s.fail = true;
+  const s = setup(); s.fail = 400;
   const body = await (await s.reply([{ ...IMG, preview: 'https://crm.example/</script>' }], { text: 'x' })).text();
-  assert.match(body, /送信できませんでした/);
+  assert.match(body, /送信できませんでした/); assert.ok(!body.includes('秘密の中身') && !JSON.stringify(s.q('SELECT * FROM events')).includes('秘密の中身'));
   const cfg = body.match(/id="cfg">(.*?)<\/script>/)[1];
   assert.equal(JSON.parse(cfg).media[0].url, IMG.url);
   assert.ok(!body.includes('crm.example/</script>'));
@@ -89,11 +90,21 @@ test('同じ操作が2回届いても、LINEには1回、記録も1回。内容�
   await s.reply([IMG], { text: 'a', nonce: 'm'.repeat(36) }); assert.equal(s.calls.length, 3);
 });
 
-test('LINEの応答が途切れて送り直しても、二重に届かない。画面は同じ印を残す', async () => {
+test('LINEの応答が途切れたら「確認中」と出し、送り直しても二重に届かない。内容は最初に送ったものを記録する', async () => {
   const s = setup(); s.lost = true;
-  const body = await (await s.reply([VID], N)).text();
-  assert.match(body, /送信できませんでした/); assert.match(body, new RegExp(`name="nonce" value="${N.nonce}"`));
-  s.lost = false; assert.equal((await s.reply([VID], N)).status, 303); assert.equal(s.calls.length, 1);
+  const opt = { text: '[[name]]へ', ...N };
+  assert.equal((await s.reply([VID], opt)).headers.get('location'), '/admin/user/U1?sent=1');
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM messages').length, 2); // 2回目の 409 で、届いたと分かる
+  const t = setup(); t.lost = true; const push = t.line.push; let n = 0;
+  t.line.push = async (...a) => { if (n++) throw new Error('時間切れ'); return push(...a); }; // 送り直しも途切れた
+  assert.equal((await t.reply([VID], opt)).headers.get('location'), '/admin/user/U1?pending=1');
+  assert.equal((await t.reply([VID], opt)).headers.get('location'), '/admin/user/U1?pending=1');
+  assert.equal(n, 2); assert.equal(t.q('SELECT * FROM messages').length, 0);
+  t.exec("UPDATE users SET display_name='B'"); t.line.push = push; t.now += 16 * 60e3; await sendScheduled(t.engine);
+  assert.equal(t.calls.length, 1); assert.equal(t.q('SELECT status FROM scheduled_messages')[0].status, 'sent');
+  assert.deepEqual(t.q('SELECT body FROM messages ORDER BY id').map((r) => r.body), ['Aさんへ', null]);
+  assert.equal((await t.reply([VID], opt)).headers.get('location'), '/admin/user/U1?sent=1'); assert.equal(t.calls.length, 1);
+  t.now += 48 * 3600e3; await t.reply([VID], opt); assert.equal(t.calls.length, 1); // LINEがキーを忘れたあとでも送らない
 });
 
 test('記録に失敗しても、送れたものを失敗と見せない', async () => {
@@ -108,39 +119,75 @@ test('予約も同じ操作なら1つ。取り消したあとに同じ操作が�
   assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
   await s.reply('', { op: 'unschedule', id: '1' });
   const body = await (await s.reply([IMG], { at, ...N })).text();
-  assert.match(body, /取り消したか、失敗しています/); assert.ok(!body.includes(N.nonce));
+  assert.match(body, /取り消してあります/); assert.ok(!body.includes(N.nonce));
 });
 
-test('途中で止まった予約は、同じキーで送り直す。届いていれば二重に送らず、送信済みにする', async () => {
-  const s = setup(), at = '2026-12-22T12:00', status = () => s.q('SELECT status FROM scheduled_messages').map((r) => r.status);
-  await s.reply([IMG], { at }); s.now = T0 + 2 * 3600e3;
-  const batch = s.engine.db.batch; s.engine.db.batch = async () => { throw new Error('D1'); }; // 送ったあとの記録に失敗
-  await sendScheduled(s.engine); s.engine.db.batch = batch;
-  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sending']);
-  s.now += 5 * 60e3; await sendScheduled(s.engine); assert.deepEqual(status(), ['sending']); // まだ動いているかもしれない間は触らない
-  s.now += 15 * 60e3; await Promise.all([sendScheduled(s.engine), sendScheduled(s.engine)]);
-  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sent']);
-  assert.equal(s.q("SELECT * FROM messages WHERE direction='out'").length, 1);
-});
-
-test('送る前に止まった予約は届ける。1日たったものは送らず、確認を促す', async () => {
-  const s = setup(), row = (id, key, at) => s.exec(`INSERT INTO scheduled_messages (id,user_id,text,send_at,status,retry_key,claimed_at,created_at) VALUES (${id},'U1','t${id}',${at},'sending','${key}',${at},1)`);
-  row(1, 'k1', T0 - 3600e3); row(2, 'k2', T0 - 25 * 3600e3);
+test('予約は、時刻を過ぎてから同じ操作が来ても、受け付け済みの結果を返す', async () => {
+  const s = setup(), at = '2026-12-22T12:00';
+  await s.reply([IMG], { at, ...N }); s.now = T0 + 3 * 3600e3;
+  assert.equal((await s.reply([IMG], { at, ...N })).headers.get('location'), '/admin/user/U1?scheduled=1');
   await sendScheduled(s.engine);
-  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['t1']);
-  const r = s.q('SELECT status, error FROM scheduled_messages ORDER BY id');
-  assert.equal(r[0].status, 'sent'); assert.equal(r[1].status, 'error'); assert.match(r[1].error, /届いたか確認できません/);
+  assert.equal((await s.reply([IMG], { at, ...N })).headers.get('location'), '/admin/user/U1?sent=1');
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
+});
+
+test('送ったあとの記録に失敗した予約は、15分後に確かめ直し、1回だけ記録する', async () => {
+  const s = setup(), status = () => s.q('SELECT status FROM scheduled_messages').map((r) => r.status);
+  await s.reply([IMG], { at: '2026-12-22T12:00' }); s.now = T0 + 2 * 3600e3;
+  const db = s.env.DB, batch = db.batch; db.batch = async () => { throw new Error('D1'); };
+  await sendScheduled(s.engine); db.batch = batch;
+  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sending']);
+  s.now += 5 * 60e3; await sendScheduled(s.engine); assert.deepEqual(status(), ['sending']);
+  s.now += 15 * 60e3; await Promise.all([sendScheduled(s.engine), sendScheduled(s.engine)]);
+  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sent']); assert.equal(s.q('SELECT * FROM messages').length, 1);
+});
+
+test('長く待った予約が送る直前に止まっても届ける。期限は最初に送ろうとした時刻から数える', async () => {
+  const s = setup(); s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','遅れた',${T0 - 40 * 3600e3},1)`);
+  s.fail = 500; await sendScheduled(s.engine); assert.equal(s.calls.length, 0);
+  s.now += 16 * 60e3; s.fail = 429; await sendScheduled(s.engine); // 前の回が不明なので、混雑では失敗と決めない
+  assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'sending');
+  s.now += 16 * 60e3; s.fail = 0; await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'sent');
+});
+
+test('結果が分からないまま1日近くたったもの・以前の版で止まったものは、送らずに「届いたか不明」にする', async () => {
+  const s = setup();
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,status,created_at) VALUES ('U1','以前の版',${T0 - 3600e3},'sending',1)`);
+  s.fail = 500; await s.reply('', { text: 'x' }); s.now += 24 * 3600e3; s.fail = 0; await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages').map((r) => r.status), ['unknown', 'unknown']);
+  assert.match(await (await s.reply('', { op: 'none' })).text(), /届いたか不明/);
+});
+
+test('古い処理があとから終わっても、新しい処理の結果を書きかえず、記録も増やさない', async () => {
+  const s = setup(); await s.reply([IMG], { at: '2026-12-22T12:00' }); s.now = T0 + 2 * 3600e3;
+  const push = s.line.push; let go; const gate = new Promise((r) => { go = r; });
+  s.line.push = async (...a) => { await push(...a); await gate; };
+  const slow = sendScheduled(s.engine); await new Promise((r) => setTimeout(r, 20));
+  s.line.push = push; s.now += 16 * 60e3; await sendScheduled(s.engine);
+  go(); await slow;
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM messages').length, 1); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'sent');
+});
+
+test('予約するときに、差し込んだあとの長さを確かめる。クーポンはまだ発行しない', async () => {
+  const s = setup(), at = '2026-12-22T12:00'; s.exec(`UPDATE users SET display_name='${'あ'.repeat(20)}'`);
+  assert.match(await (await s.reply('', { text: '[[name]]'.repeat(300), at })).text(), /長すぎます/);
+  assert.equal((await s.reply('', { text: '[[coupon:trial]]', at })).status, 303);
+  assert.equal(s.q('SELECT * FROM coupons').length, 0); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
+  s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine);
+  assert.match(s.calls[0].m[0].text, /^https:\/\/crm\.example\/c\/\w{16}$/); assert.equal(s.q('SELECT * FROM coupons').length, 1);
 });
 
 test('壊れた添付の予約があっても、画面は開けて取り消せる。時刻が来たら失敗にして、ほかの予約は送る', async () => {
-  const s = setup(), bad = ['{', 'null', '{"a":1}', '[{"type":"image"}]'];
-  bad.forEach((m, i) => s.env.DB.raw.prepare("INSERT INTO scheduled_messages (user_id,text,media,send_at,created_at) VALUES ('U1',?,?,?,1)").run(`x${i}`, m, T0 + 1));
+  const s = setup(), bad = ['', '{', 'null', '{"a":1}', '[{"type":"image"}]'];
+  bad.forEach((m, i) => s.env.DB.raw.prepare("INSERT INTO scheduled_messages (user_id,text,media,send_at,created_at) VALUES ('U1',?,?,?,1)").run(i ? `x${i}` : '', m, T0 + 1));
   s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0 + 2},1)`);
   const res = await s.reply('', { op: 'none' }), body = await res.text();
   assert.equal(res.status, 200); assert.match(body, /添付を読めません/); assert.match(body, /value="unschedule"/);
-  s.now = T0 + 60e3; await sendScheduled(s.engine);
+  s.now = T0 + 60e3; await sendScheduled(s.engine); await sendScheduled(s.engine);
   assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
-  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['error', 'error', 'error', 'error', 'sent']);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['error', 'error', 'error', 'error', 'error', 'sent']);
   assert.equal((await s.reply('', { op: 'none' })).status, 200);
 });
 
