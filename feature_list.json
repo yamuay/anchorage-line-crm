@@ -31,6 +31,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": []
+    },
+    {
+      "id": "STEP-015",
+      "title": "テスト用の環境（Worker・D1・R2・LINE の値）を本番と分ける。README の「テスト用アカウントでの検証」が本番と同じものを使う手順になっている（STEP-014 A5 の C7）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
     }
   ]
 }
