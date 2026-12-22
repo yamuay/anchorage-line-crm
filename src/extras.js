@@ -1,5 +1,6 @@
 // 未返信一覧・予約送信（1人あて）・キーワード・通数・集計
 import { InputError } from './broadcast.js';
+import { cleanMedia } from './reply-client.js';
 import { KEYWORDS, STORES } from './config/content.js';
 
 const DAY = 24 * 3600e3;
@@ -56,18 +57,21 @@ export async function saveKeyword(db, { keyword, match, body }, now) {
 }
 
 // ---------- 1人あての予約送信 ----------
+// 途中で止まった「送信中」は、STUCK のあと同じキーで送り直す（LINE は同じキーを24時間覚えていて、届いていれば 409 を返す）
+const STUCK = 15 * 60e3, KEY_LIFE = 23 * 3600e3;
 export async function sendScheduled(engine) {
   const { db, line } = engine;
-  const due = (await db.prepare("SELECT s.*, u.blocked FROM scheduled_messages s LEFT JOIN users u ON u.user_id=s.user_id WHERE s.status='waiting' AND s.send_at<=? ORDER BY s.send_at LIMIT 5").bind(engine.now()).all()).results;
+  const due = (await db.prepare("SELECT s.*, u.blocked FROM scheduled_messages s LEFT JOIN users u ON u.user_id=s.user_id WHERE (s.status='waiting' AND s.send_at<=?1) OR (s.status='sending' AND s.claimed_at<=?2) ORDER BY s.send_at LIMIT 5").bind(engine.now(), engine.now() - STUCK).all()).results;
   for (const s of due) {
     // 先に「送信中」にしてから送る（同時に動いても二重に送らない）
-    const r = await db.prepare("UPDATE scheduled_messages SET status='sending' WHERE id=? AND status='waiting'").bind(s.id).run();
-    if (!r.meta?.changes) continue;
+    const r = await db.prepare("UPDATE scheduled_messages SET status='sending', retry_key=COALESCE(retry_key,?), claimed_at=? WHERE id=? AND status=? AND claimed_at IS ? RETURNING retry_key").bind(crypto.randomUUID(), engine.now(), s.id, s.status, s.claimed_at).first();
+    if (!r) continue;
     const fail = (m) => db.batch([db.prepare("UPDATE scheduled_messages SET status='error', error=? WHERE id=?").bind(m.slice(0, 500), s.id), engine.logStatement(s.user_id, 'error', `予約送信: ${m}`)]);
     if (s.blocked !== 0) { await fail('ブロックされているため送信できませんでした。'); continue; }
-    const key = crypto.randomUUID();
+    if (s.status === 'sending' && engine.now() - s.send_at > KEY_LIFE) { await fail('途中で止まり、届いたか確認できません。トークを見て、必要なら送り直してください。'); continue; }
+    const key = r.retry_key;
     try {
-      const msgs = await engine.replyMessages(await engine.getUser(s.user_id), s);
+      const msgs = await engine.replyMessages(await engine.getUser(s.user_id), { ...s, media: cleanMedia(s.media) });
       try { await line.push(s.user_id, msgs, key); } catch (e) {
         if (e.status && e.status < 500) { if (e.status !== 409) throw e; } else { try { await line.push(s.user_id, msgs, key); } catch (e2) { if (e2.status !== 409) throw e2; } }
       }

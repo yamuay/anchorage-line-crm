@@ -81,10 +81,13 @@ export class Engine {
   }
 
   // 管理画面の返信（本文・画像）をLINEの形にする
-  // media は [{type:'image'|'video', url, preview}]（予約分は D1 に入れた JSON の文字列）
-  async replyMessages(user, { text, image, media }) {
-    const files = typeof media === 'string' ? JSON.parse(media || '[]') : media || [];
-    return this.render(user, [...(text ? [{ type: 'text', text }] : []), ...files, ...(image ? [{ type: 'image', url: image }] : [])]);
+  // media は [{type:'image'|'video', url, preview}]（cleanMedia で確かめたもの）
+  async replyMessages(user, { text, image, media = [] }) {
+    const out = await this.render(user, [...(text ? [{ type: 'text', text }] : []), ...media, ...(image ? [{ type: 'image', url: image }] : [])]);
+    // 名前やクーポンを差し込んだあとの長さで確かめる（LINEの上限は5000文字・1回5件）
+    if (out.some((m) => m.type === 'text' && m.text.length > 5000)) throw new Error('名前などを差し込むと、本文が長すぎます（5000文字まで）。');
+    if (out.length > 5) throw new Error('1回に送れるのは、本文と添付を合わせて5つまでです。');
+    return out;
   }
 
   async upsertUser(userId, fields) {

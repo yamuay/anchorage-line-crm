@@ -11,8 +11,10 @@ const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview:
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
 function setup() {
   const s = { now: T0, calls: [] };
-  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
-  const line = { push: async (to, m) => { if (s.fail) throw new Error('LINE 400'); s.calls.push({ to, m }); } };
+  const env = s.env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
+  // LINE と同じく、受け付けた再送キーがもう一度来たら 409 を返す
+  const keys = new Set();
+  const line = { push: async (to, m, key) => { if (s.fail) throw new Error('LINE 400'); if (keys.has(key)) throw Object.assign(new Error('LINE 409'), { status: 409 }); if (key) keys.add(key); s.calls.push({ to, m }); if (s.lost) throw new Error('応答が届かない'); } };
   env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
   s.q = (x) => env.DB.raw.prepare(x).all();
   s.exec = (x) => env.DB.raw.exec(x);
@@ -74,4 +76,76 @@ test('予約でも添付を保存し、時刻に1回だけ送る。添付の無�
   assert.deepEqual(s.calls.map((c) => c.m.map((m) => m.type)), [['image', 'video'], ['text', 'image']]);
   assert.equal(s.calls[1].m[1].previewImageUrl, 'https://example.com/a.png');
   assert.deepEqual(s.q('SELECT status FROM scheduled_messages').map((r) => r.status), ['sent', 'sent']);
+});
+
+const N = { nonce: 'n'.repeat(36) };
+test('同じ操作が2回届いても、LINEには1回、記録も1回。内容を変えたら別に送る', async () => {
+  const s = setup();
+  const r = await Promise.all([s.reply([IMG], { text: 'a', ...N }), s.reply([IMG], { text: 'a', ...N })]);
+  assert.deepEqual(r.map((x) => x.status), [303, 303]);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.q('SELECT * FROM messages').length, 2);
+  await s.reply([IMG], { text: 'b', ...N }); assert.equal(s.calls.length, 2);
+  await s.reply([IMG], { text: 'a', nonce: 'm'.repeat(36) }); assert.equal(s.calls.length, 3);
+});
+
+test('LINEの応答が途切れて送り直しても、二重に届かない。画面は同じ印を残す', async () => {
+  const s = setup(); s.lost = true;
+  const body = await (await s.reply([VID], N)).text();
+  assert.match(body, /送信できませんでした/); assert.match(body, new RegExp(`name="nonce" value="${N.nonce}"`));
+  s.lost = false; assert.equal((await s.reply([VID], N)).status, 303); assert.equal(s.calls.length, 1);
+});
+
+test('記録に失敗しても、送れたものを失敗と見せない', async () => {
+  const s = setup(); s.engine.log = async () => { throw new Error('D1'); };
+  assert.equal((await s.reply([IMG])).status, 303); assert.equal(s.calls.length, 1);
+  assert.equal((await s.reply([IMG], { at: '2026-12-22T12:00' })).status, 303);
+});
+
+test('予約も同じ操作なら1つ。取り消したあとに同じ操作が来たら、予約できたと見せない', async () => {
+  const s = setup(), at = '2026-12-22T12:00';
+  await s.reply([IMG], { at, ...N }); await s.reply([IMG], { at, ...N });
+  assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
+  await s.reply('', { op: 'unschedule', id: '1' });
+  const body = await (await s.reply([IMG], { at, ...N })).text();
+  assert.match(body, /取り消したか、失敗しています/); assert.ok(!body.includes(N.nonce));
+});
+
+test('途中で止まった予約は、同じキーで送り直す。届いていれば二重に送らず、送信済みにする', async () => {
+  const s = setup(), at = '2026-12-22T12:00', status = () => s.q('SELECT status FROM scheduled_messages').map((r) => r.status);
+  await s.reply([IMG], { at }); s.now = T0 + 2 * 3600e3;
+  const batch = s.engine.db.batch; s.engine.db.batch = async () => { throw new Error('D1'); }; // 送ったあとの記録に失敗
+  await sendScheduled(s.engine); s.engine.db.batch = batch;
+  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sending']);
+  s.now += 5 * 60e3; await sendScheduled(s.engine); assert.deepEqual(status(), ['sending']); // まだ動いているかもしれない間は触らない
+  s.now += 15 * 60e3; await Promise.all([sendScheduled(s.engine), sendScheduled(s.engine)]);
+  assert.equal(s.calls.length, 1); assert.deepEqual(status(), ['sent']);
+  assert.equal(s.q("SELECT * FROM messages WHERE direction='out'").length, 1);
+});
+
+test('送る前に止まった予約は届ける。1日たったものは送らず、確認を促す', async () => {
+  const s = setup(), row = (id, key, at) => s.exec(`INSERT INTO scheduled_messages (id,user_id,text,send_at,status,retry_key,claimed_at,created_at) VALUES (${id},'U1','t${id}',${at},'sending','${key}',${at},1)`);
+  row(1, 'k1', T0 - 3600e3); row(2, 'k2', T0 - 25 * 3600e3);
+  await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['t1']);
+  const r = s.q('SELECT status, error FROM scheduled_messages ORDER BY id');
+  assert.equal(r[0].status, 'sent'); assert.equal(r[1].status, 'error'); assert.match(r[1].error, /届いたか確認できません/);
+});
+
+test('壊れた添付の予約があっても、画面は開けて取り消せる。時刻が来たら失敗にして、ほかの予約は送る', async () => {
+  const s = setup(), bad = ['{', 'null', '{"a":1}', '[{"type":"image"}]'];
+  bad.forEach((m, i) => s.env.DB.raw.prepare("INSERT INTO scheduled_messages (user_id,text,media,send_at,created_at) VALUES ('U1',?,?,?,1)").run(`x${i}`, m, T0 + 1));
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0 + 2},1)`);
+  const res = await s.reply('', { op: 'none' }), body = await res.text();
+  assert.equal(res.status, 200); assert.match(body, /添付を読めません/); assert.match(body, /value="unschedule"/);
+  s.now = T0 + 60e3; await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['error', 'error', 'error', 'error', 'sent']);
+  assert.equal((await s.reply('', { op: 'none' })).status, 200);
+});
+
+test('名前を差し込んで5000文字を超える本文は送らない', async () => {
+  const s = setup(); s.exec(`UPDATE users SET display_name='${'あ'.repeat(20)}'`);
+  assert.match(await (await s.reply([IMG], { text: '[[name]]'.repeat(300) })).text(), /長すぎます/);
+  assert.equal(s.calls.length, 0);
 });

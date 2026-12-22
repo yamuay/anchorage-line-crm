@@ -55,6 +55,11 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 5. LINE Developers の Webhook URL を `https://…workers.dev/webhook` にして「Webhookの利用」をオン
 6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
 
+### 返信の画像・動画（STEP-012）を反映する・戻すとき
+- **反映**：先に `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間は1人あての予約送信ができません。
+- **前の版に戻す**：増えた列はそのままで動きます。ただし前の版は予約の添付を読まないので、本文だけが届きます（添付だけの予約は失敗します）。戻す前に、添付のある予約がないか確かめ、あれば友だちの画面で取り消します。
+  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL"`
+
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。
 リッチメニューはテスト用トークンを `LINE_CHANNEL_ACCESS_TOKEN`、本番のトークンを `LINE_SOURCE_ACCESS_TOKEN` に入れて手順4を実行すると、本番のメニューをテスト用にコピーできます。

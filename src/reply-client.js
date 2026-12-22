@@ -14,6 +14,19 @@ export function cleanMedia(raw) {
   return list.length ? cleanBubbles(list) : [];
 }
 
+// 予約の一覧に出す文言。壊れた行があっても画面は開けるようにする
+export function mediaLabels(raw) {
+  try { return cleanMedia(raw).map((b) => (b.type === 'video' ? '[動画]' : '[画像]')); } catch { return ['[添付を読めません]']; }
+}
+
+// 1回の操作と内容から決まる、LINE の再送キー（UUIDの形）。同じ画面から同じ内容が2回来ても同じ値になる
+export const newNonce = () => crypto.randomUUID();
+export async function operationKey(nonce, parts) {
+  const n = /^[\w-]{16,64}$/.test(nonce || '') ? nonce : newNonce();
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([n, ...parts]))))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 export const REPLY_CSS = '<style>#reply textarea{box-sizing:border-box}.att{display:flex;flex-wrap:wrap;gap:10px}.att>div{display:flex;flex-direction:column;gap:4px;align-items:center}.err{background:#fde7e7;padding:8px;border-radius:6px}</style>';
 
 export const REPLY_CLIENT = SHARED + String.raw`
