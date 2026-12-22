@@ -6,7 +6,7 @@ import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
 import { InputError, control, countTarget, createBroadcast, progress, runBroadcast, saveDraft, sendTest, upload } from './broadcast.js';
 import { broadcastPage, json } from './broadcast-page.js';
-import { MAX_MEDIA, cleanMedia, mediaLabels, newNonce, submitReply } from './reply.js';
+import { MAX_MEDIA, cleanMedia, mediaLabels, newNonce, submitReply, what } from './reply.js';
 import { REPLY_CLIENT, REPLY_CSS } from './reply-client.js';
 import { changeScenario, saveScenario, testStep } from './scenario-edit.js';
 import { scenariosPage } from './scenario-page.js';
@@ -138,7 +138,7 @@ export async function handleAdmin(req, env, engine, line) {
         } catch (e) {
           if (e instanceof InputError) { flash = `送信できませんでした。${e.message}`; draft.nonce = ''; }
           // 受け付けたかもしれない。同じ印を残すので、押し直しても二重に届かない
-          else { console.error('reply', e?.message); flash = '受け付けたか確認できませんでした。内容を変えずに、この画面でもう一度「返信する」を押してください（二重には届きません）。'; }
+          else { console.error('reply', what(e)); flash = '受け付けたか確認できませんでした。内容を変えずに、この画面でもう一度「返信する」を押してください（二重には届きません）。'; }
         }
       }
     } else if (req.method === 'POST' && form.op === 'notify_test') {
@@ -180,7 +180,8 @@ export async function handleAdmin(req, env, engine, line) {
     const ev = (await db.prepare('SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 30').bind(id).all()).results;
     const templates = (await db.prepare('SELECT title, body FROM templates ORDER BY title').all()).results;
     const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
-    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending','unknown') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
+    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending','unknown') ORDER BY status IN ('waiting','sending') DESC, id DESC LIMIT 60").bind(id).all()).results
+      .filter((b, i, l) => ['waiting', 'sending'].includes(b.status) || i < l.findIndex((x) => !['waiting', 'sending'].includes(x.status)) + 10); // まだ終わっていないものは全部、終わったものは新しい10件
     const scenarios = await engine.scenarios();
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
@@ -198,7 +199,7 @@ export async function handleAdmin(req, env, engine, line) {
         <p class="small">画像はJPEG・PNG（10MBまで）、動画はMP4（200MBまで）。本文のあとに、並んでいる順で届きます。</p>
         <div class="att" id="att"></div><p id="msg" hidden></p>
         <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
-        <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>
+        <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに順番に送るため、少し遅れることがあります。</p></form>
         <script type="application/json" id="cfg">${json({ media: draftMedia(), max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
         ${booked.map((b) => `<p class="small">${{ waiting: b.send_at <= b.created_at ? '送信待ち（まだ送っていません。数分で自動で送ります）' : '予約中', sending: '送信中（結果を確認しています）', error: '送信失敗', unknown: '届いたか不明' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
       <div class="card" id="coupons"><b>クーポン</b>

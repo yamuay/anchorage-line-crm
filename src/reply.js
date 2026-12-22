@@ -10,7 +10,9 @@ import { outgoingStatements } from './messages.js';
 export const MAX_MEDIA = 4;
 const MAX_RENDERED = 5000; // 差し込んだあとの、LINEの1つの本文の上限
 const LEASE = 15 * 60e3; // これより長く「送信中」なら、途中で止まったとみなす（cron の1回は最大15分）
-const MAX_QUERIES = 25; // データベースの問い合わせは1回の処理で50回まで。1行に最大12回ほど使う
+// データベースの問い合わせは1回の処理で50回まで。ステップ配信（32回まで）と一斉配信の分を残す。
+// 1行に3回（クーポンの差し込みは最大4回増える）なので、ふつうは5行、最大でも20回ほどで終わる
+const MAX_QUERIES = 13, MAX_ROWS = 20;
 const KEY_LIFE = 23 * 3600e3; // LINEが再送キーを覚えているのは24時間。余裕を1時間とる
 
 // 添付（JSON）を確かめて整える
@@ -25,6 +27,8 @@ export function cleanMedia(raw) {
 export function mediaLabels(raw) {
   try { return cleanMedia(raw).map((b) => (b.type === 'video' ? '[動画]' : '[画像]')); } catch { return ['[添付を読めません]']; }
 }
+// ログには種類だけを出す（例外の文には、本文やURLが入ることがある）
+export const what = (e) => e?.status || e?.name || 'error';
 export const newNonce = () => crypto.randomUUID();
 
 // 本文・画像URL・添付 → 吹き出しの一覧（画面から来たときと、保存した行を送るときの両方で確かめる）
@@ -39,8 +43,8 @@ async function build(engine, user, row) {
   if (out.some((m) => m.type === 'text' && m.text.length > MAX_RENDERED)) throw new InputError(`名前などを差し込むと、本文が長すぎます（${MAX_RENDERED}文字まで）。`);
   return out;
 }
-// クーポンは、送るときに発行する（予約した時点で期限が始まらないように、長さだけ見込む）
-const check = (engine, user, row) => build(engine, user, { ...row, text: row.text.replace(/\[\[coupon:(trial|join)\]\]/g, 'x'.repeat(engine.publicUrl.length + 19)) });
+// 受け付ける前の確認。クーポンは送るときに発行するので、ここでは長さだけ見込む
+const check = (engine, user, row) => build(Object.assign(Object.create(engine), { couponUrl: async () => 'x'.repeat(engine.publicUrl.length + 19) }), user, row);
 
 // 画面の1回の操作と内容から決まる再送キー（UUIDの形）
 async function operationKey(nonce, parts) {
@@ -68,28 +72,29 @@ export async function submitReply(engine, user, form, by) {
       .bind(id, row.text, list.length ? JSON.stringify(list) : null, at, by, now, key).run();
     s = await find();
     // 記録の失敗を、送信の失敗と見せない
-    try { await engine.log(id, 'admin', form.at ? `予約 ${form.at} (${by})` : `reply (${by})`); } catch (e) { console.error('reply log', e?.message); }
+    try { await engine.log(id, 'admin', form.at ? `予約 ${form.at} (${by})` : `reply (${by})`); } catch (e) { console.error('reply log', what(e)); }
   }
   if (!form.at && s.status === 'waiting') {
     // 行はもうあるので、ここで失敗しても「失敗」とは言わない（cron が続きを送る）
-    try { await dispatch(engine, { ...s, blocked: user.blocked }); } catch (e) { console.error('reply', e?.message); }
-    try { s = await find(); } catch (e) { console.error('reply', e?.message); s = { ...s, status: 'sending' }; }
+    try { await dispatch(engine, s, user); } catch (e) { console.error('reply', what(e)); }
+    try { s = await find(); } catch (e) { console.error('reply', what(e)); s = { ...s, status: 'sending' }; }
   }
   return s;
 }
 
 // 1行を送る。waiting → sending（claim）→ sent / error / unknown
-async function dispatch(engine, s) {
+async function dispatch(engine, s, user) {
   const { db, line } = engine, now = engine.now();
   // いまの処理だけが結果を書く。記録（events）の失敗で、結果を取り消さない
   const settle = async (status, error) => {
     const r = await db.prepare('UPDATE scheduled_messages SET status=?, error=? WHERE id=? AND status=? AND claim IS ?').bind(status, error, s.id, s.status, s.claim).run();
-    if (r.meta?.changes) { try { await engine.log(s.user_id, 'error', `返信・予約送信: ${error}`); } catch (e) { console.error('reply log', e?.message); } }
+    if (r.meta?.changes) { try { await engine.log(s.user_id, 'error', `返信・予約送信: ${error}`); } catch (e) { console.error('reply log', what(e)); } }
   };
   const before = !!s.payload; // 前の回が、LINEに届いているかもしれない
   if (s.status === 'sending' && !s.claim) return settle('unknown', UNKNOWN); // 以前の版で止まった行
-  if (s.first_at && now - s.first_at > KEY_LIFE) return before ? settle('unknown', UNKNOWN) : settle('error', '送る準備に失敗し続けたため、送信をやめました。');
-  if (!before && s.blocked !== 0) return settle('error', 'ブロックされているため送信できませんでした。');
+  const since = before ? s.pushed_at : s.first_at;
+  if (since && now - since > KEY_LIFE) return before ? settle('unknown', UNKNOWN) : settle('error', '送る準備に失敗し続けたため、送信をやめました。');
+  if (!before && user.blocked !== 0) return settle('error', 'ブロックされているため送信できませんでした。');
 
   // 先に「送信中」にする（同時に動いても、書けた1つだけが進む）。ここから先で止まったら、LEASE のあと cron がやり直す
   const mine = await db.prepare("UPDATE scheduled_messages SET status='sending', claim=?, claimed_at=?, first_at=COALESCE(first_at,?), retry_key=COALESCE(retry_key,?) WHERE id=? AND status=? AND claim IS ? RETURNING *")
@@ -98,38 +103,40 @@ async function dispatch(engine, s) {
   s = mine;
   if (!before) {
     let msgs;
-    try { msgs = await build(engine, await engine.getUser(s.user_id), s); } catch (e) { if (e instanceof InputError) return settle('error', e.message); throw e; }
+    try { msgs = await build(engine, user, s); } catch (e) { if (e instanceof InputError) return settle('error', e.message); throw e; }
     // 送る内容を決めて保存してから送る
-    const r = await db.prepare("UPDATE scheduled_messages SET payload=? WHERE id=? AND status='sending' AND claim=?").bind(JSON.stringify(msgs), s.id, s.claim).run();
+    const r = await db.prepare("UPDATE scheduled_messages SET payload=?, pushed_at=? WHERE id=? AND status='sending' AND claim=?").bind(JSON.stringify(msgs), engine.now(), s.id, s.claim).run();
     if (!r.meta?.changes) return;
-    s = { ...s, payload: JSON.stringify(msgs) };
+    s = { ...s, payload: JSON.stringify(msgs), pushed_at: engine.now() };
   }
   const list = JSON.parse(s.payload);
+  // トークに残す時刻。いま受け付けられたら今、前の回が受け付けられていた（409）なら最初に送った時刻
+  // （409 を確かめ直した時刻にすると、その間に届いたお客様のメッセージが「返信済み」に見える）
+  let at;
   for (let i = 1; ; i++) {
-    try { await line.push(s.user_id, list, s.retry_key); break; } catch (e) {
-      if (e.status === 409) break; // 前の回が受け付けられている
+    try { await line.push(s.user_id, list, s.retry_key); at = engine.now(); break; } catch (e) {
+      if (e.status === 409) { at = s.pushed_at; break; } // 前の回が受け付けられている
       // 前の回の結果が分からないときは、断られても失敗と決めない（届いている可能性が残る）
       if (e.status && e.status < 500 && !before && i === 1) return settle('error', reason(e));
       if (i === 2) { console.error('reply: LINE の結果が分からない', e.status || e.name); return; } // 「送信中」のまま残し、cron が確かめ直す
     }
   }
   // 記録と「送信済み」は同時に書く。失敗したら「送信中」のまま残り、cron が 409 を受けて書き直す
-  // 時刻は最初に送ろうとした時刻にする（確かめ直した時刻にすると、その間に届いたお客様のメッセージが「返信済み」に見える）
   const guard = { sql: "EXISTS (SELECT 1 FROM scheduled_messages WHERE id=? AND status='sending' AND claim=?)", binds: [s.id, s.claim] };
   try {
-    await db.batch([...outgoingStatements(db, [s.user_id], list, 'chat', s.first_at, guard),
+    await db.batch([...outgoingStatements(db, [s.user_id], list, 'chat', at, guard),
       db.prepare("UPDATE scheduled_messages SET status='sent', error=NULL WHERE id=? AND status='sending' AND claim=?").bind(s.id, s.claim)]);
-  } catch (e) { console.error('reply record', e?.message); }
+  } catch (e) { console.error('reply record', what(e)); }
 }
 
 // 定期実行：時刻が来た予約と、途中で止まったものを送る
 export async function sendScheduled(engine) {
   const old = engine.now() - LEASE;
-  const due = (await engine.db.prepare(`SELECT s.*, u.blocked FROM scheduled_messages s LEFT JOIN users u ON u.user_id=s.user_id
-    WHERE (s.status='waiting' AND s.send_at<=?1) OR (s.status='sending' AND COALESCE(s.claimed_at,s.send_at)<=?2) ORDER BY COALESCE(s.claimed_at,s.send_at) LIMIT 5`).bind(engine.now(), old).all()).results;
+  const due = (await engine.db.prepare(`SELECT s.*, u.blocked, u.display_name, u.store FROM scheduled_messages s LEFT JOIN users u ON u.user_id=s.user_id
+    WHERE (s.status='waiting' AND s.send_at<=?1) OR (s.status='sending' AND COALESCE(s.claimed_at,s.send_at)<=?2) ORDER BY COALESCE(s.claimed_at,s.send_at) LIMIT ${MAX_ROWS}`).bind(engine.now(), old).all()).results;
   for (const s of due) {
     if (engine.db.count > MAX_QUERIES) break; // 残りは次の回
-    try { await dispatch(engine, s); } catch (e) { console.error('sendScheduled', s.id, e?.message); }
+    try { await dispatch(engine, s, s); } catch (e) { console.error('sendScheduled', what(e)); }
   }
   return due.length;
 }
