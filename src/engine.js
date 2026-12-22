@@ -1,3 +1,4 @@
+import { cleanMedia } from './reply-client.js';
 import { REPLIES, KEYWORDS, AUTO_REPLY, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
 import { SCENARIOS, loadScenarios } from './scenarios.js';
 import { DEFAULT_MENU } from './config/richmenus.js';
@@ -81,8 +82,13 @@ export class Engine {
   }
 
   // 管理画面の返信（本文・画像）をLINEの形にする
-  async replyMessages(user, { text, image }) {
-    return [...(text ? await this.render(user, [{ type: 'text', text }]) : []), ...(image ? [{ type: 'image', originalContentUrl: image, previewImageUrl: image }] : [])];
+  // media は [{type:'image'|'video', url, preview}]（予約分は D1 に入れた JSON の文字列）
+  async replyMessages(user, { text, image, media }) {
+    const files = typeof media === 'string' ? cleanMedia(media) : media || [];
+    const out = await this.render(user, [...(text ? [{ type: 'text', text }] : []), ...files, ...(image ? [{ type: 'image', url: image }] : [])]);
+    if (!out.length) throw new Error('送る内容がありません。');
+    if (out.some((m) => m.type === 'text' && m.text.length > 5000)) throw new Error('名前などを差し込むと、本文が長すぎます（5000文字まで）。');
+    return out;
   }
 
   async upsertUser(userId, fields) {

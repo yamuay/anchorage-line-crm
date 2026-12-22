@@ -18,7 +18,7 @@ Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用
 - 入会申込QR：`/j/ohashi` `/j/hakata` `/j/arae` `/j/nagahama`
 - シナリオ編集 `/admin/scenarios`：文面・画像・待ち時間（秒・分・時間・日後の時刻）・並べ替え・通知なし・次のシナリオ、複製、停止、1通ずつのテスト送信（変更はオーナーのみ）。編集した分だけD1の `scenarios` に保存し、それ以外は `src/config` の内容で配信
 - 一斉配信：吹き出し5つまで、画像・動画、下書き、テスト送信、予約、条件指定（タグ・店舗・区分・追加日）、URLのクリック計測
-- 未返信一覧、1人あての予約送信、返信の定型文、キーワード応答の追加と部分一致
+- 未返信一覧、1人あての返信・予約送信（画像・動画を4つまで添付）、返信の定型文、キーワード応答の追加と部分一致
 - 月別の集計、今月の通数の残り、スタッフごとのログイン（オーナー／スタッフ）
 - 参考にした機能と、取り込まなかった理由：`docs/features-from-line-harness.md`
 
@@ -54,6 +54,13 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    ```
 5. LINE Developers の Webhook URL を `https://…workers.dev/webhook` にして「Webhookの利用」をオン
 6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
+
+### 返信・予約送信の添付（STEP-014、migration 0012）を反映する・戻すとき
+どちらも本番への操作なので、流す前に持ち主に確認します。
+- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間の予約の受け付けが失敗します。
+- **前の版に戻す**：増えた列はそのままで動きますが、前の版は予約の添付を扱えません（本文だけが届くか、何も届かずに「送信済み」になります）。先に、添付のある予約が残っていないか確かめ、友だちの画面で取り消してから戻します。画面に出ないときは、番号を入れて取り消します。
+  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at, text FROM scheduled_messages WHERE status='waiting' AND media IS NOT NULL ORDER BY send_at"`
+  `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting'"`
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

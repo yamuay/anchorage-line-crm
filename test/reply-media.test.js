@@ -1,0 +1,92 @@
+// 1人あての返信に、画像・動画を添付する（STEP-014）
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeD1 } from './fakedb.js';
+import { Engine } from '../src/engine.js';
+import { handleAdmin } from '../src/admin.js';
+import { sendScheduled } from '../src/extras.js';
+
+const T0 = Date.parse('2026-12-22T10:00:00+09:00');
+const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
+const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
+function setup() {
+  const s = { now: T0, calls: [] };
+  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
+  const line = { push: async (to, m) => { if (s.fail) throw new Error('LINE 400'); s.calls.push({ to, m }); } };
+  env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
+  s.q = (x) => env.DB.raw.prepare(x).all();
+  s.exec = (x) => env.DB.raw.exec(x);
+  s.engine = new Engine(env, line, () => s.now);
+  s.reply = (media, extra = {}) => handleAdmin(new Request('https://crm.example/admin/user/U1', { method: 'POST', headers: { authorization: `Basic ${btoa('a:w')}` },
+    body: new URLSearchParams({ op: 'reply', text: '', media: typeof media === 'string' ? media : JSON.stringify(media), ...extra }) }), env, s.engine, line);
+  return s;
+}
+
+test('本文・画像・動画を1回の送信で届け、トークに残す。表紙の無い動画は標準の表紙', async () => {
+  const s = setup(), res = await s.reply([IMG, VID], { text: 'こんにちは' });
+  assert.equal(res.headers.get('location'), '/admin/user/U1?sent=1');
+  assert.deepEqual(s.calls, [{ to: 'U1', m: [
+    { type: 'text', text: 'こんにちは' },
+    { type: 'image', originalContentUrl: IMG.url, previewImageUrl: IMG.preview },
+    { type: 'video', originalContentUrl: VID.url, previewImageUrl: 'https://crm.example/media/video-preview.jpg' },
+  ] }]);
+  assert.deepEqual(s.q("SELECT kind, media_url FROM messages WHERE source='chat' ORDER BY id").map((r) => [r.kind, r.media_url]), [['text', null], ['image', IMG.url], ['video', VID.url]]);
+});
+
+test('本文なしで添付だけでも送れる', async () => {
+  const s = setup();
+  assert.equal((await s.reply([VID])).status, 303);
+  assert.deepEqual(s.calls[0].m.map((m) => m.type), ['video']);
+});
+
+test('空・多すぎる・壊れた・https でない添付は送らない', async () => {
+  const s = setup();
+  for (const [media, extra, re] of [
+    ['', {}, /本文を入れるか/], ['[]', {}, /本文を入れるか/],
+    [Array(5).fill(IMG), {}, /4つまで/], [Array(4).fill(IMG), { image: 'https://example.com/a.png' }, /4つまで/],
+    ['{', {}, /正しくありません/], [[null], {}, /正しくありません/], [[{ type: 'text', text: 'x' }], {}, /正しくありません/],
+    [[{ type: 'image', url: 'http://example.com/a.png' }], {}, /https/], [[{ type: 'video', url: '' }], {}, /https/],
+  ]) {
+    const res = await s.reply(media, { text: extra.image ? 'x' : '', ...extra });
+    assert.equal(res.status, 200); assert.match((await res.text()).match(/class="flash">([^<]*)/)[1], re);
+  }
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.q('SELECT * FROM messages').length, 0);
+});
+
+test('送信に失敗したら、選んだ添付を画面に残す', async () => {
+  const s = setup(); s.fail = true;
+  const body = await (await s.reply([{ ...IMG, preview: 'https://crm.example/</script>' }], { text: 'x' })).text();
+  assert.match(body, /送信できませんでした/);
+  const cfg = body.match(/id="cfg">(.*?)<\/script>/)[1];
+  assert.equal(JSON.parse(cfg).media[0].url, IMG.url);
+  assert.ok(!body.includes('crm.example/</script>'));
+});
+
+test('予約でも添付を保存し、時刻に1回だけ送る。添付の無い以前の予約も送れる', async () => {
+  const s = setup();
+  assert.equal((await s.reply([IMG, VID], { at: '2026-12-22T12:00' })).headers.get('location'), '/admin/user/U1?scheduled=1');
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,image,send_at,created_at) VALUES ('U1','前の形','https://example.com/a.png',${T0 + 7200e3 + 1},1)`);
+  assert.match(await (await s.reply('', { op: 'none' })).text(), /予約中：2026-12-22 12:00 \[画像\] \[動画\]/);
+  await sendScheduled(s.engine); assert.equal(s.calls.length, 0);
+  s.now = T0 + 3 * 3600e3;
+  await sendScheduled(s.engine); await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m.map((m) => m.type)), [['image', 'video'], ['text', 'image']]);
+  assert.equal(s.calls[1].m[1].previewImageUrl, 'https://example.com/a.png');
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages').map((r) => r.status), ['sent', 'sent']);
+});
+
+test('壊れた添付の予約があっても画面は開ける。時刻が来たら失敗にして、ほかの予約は送る', async () => {
+  const s = setup();
+  ['{', 'null', '{"a":1}', '[{"type":"image"}]'].forEach((m) => s.exec(`INSERT INTO scheduled_messages (user_id,text,media,send_at,created_at) VALUES ('U1','x','${m}',${T0},1)`));
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0 + 1},1)`);
+  const res = await s.reply('', { op: 'none' }); assert.equal(res.status, 200); assert.match(await res.text(), /添付を読めません/);
+  s.now = T0 + 60e3; await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['error', 'error', 'error', 'error', 'sent']);
+});
+
+test('名前を差し込んで5000文字を超える本文は送らない', async () => {
+  const s = setup(); s.exec(`UPDATE users SET display_name='${'あ'.repeat(20)}'`);
+  assert.match(await (await s.reply([IMG], { text: '[[name]]'.repeat(300) })).text(), /長すぎます/); assert.equal(s.calls.length, 0);
+});
