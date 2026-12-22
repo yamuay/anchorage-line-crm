@@ -35,12 +35,13 @@ export async function changeSettings(engine, form) {
 }
 
 // Webhookの切り戻し手順（詳しくは docs/webhook-failover.md）
-const FAILOVER = `<h3 id="failover">Webhookの切り戻し（目安15分）</h3>
+const FAILOVER = `<h3 id="failover">Webhookの切り戻し（目安30分）</h3>
   <div class="card"><p class="small">アンカレ・ステップが応答しない・配信が止まったときに、LINEの受け口をプロラインへ戻す手順です。プロラインを解約するまで使えます。担当：オーナー（Ryota）。</p>
   <ol><li>LINE Developers で本番チャネル（@anchoragekick）を開き、「Messaging API設定」の Webhook URL を、控えておいたプロラインのURLに書き換えて「更新」→「検証」（成功を確認）</li>
-  <li>プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li>
-  <li>自分のLINEから本番アカウントに「こんにちは」を1通送り、プロラインの自動返信が届くことを確認</li>
-  <li>アンカレ・ステップ側の自動配信を止めるよう、担当のClaudeに依頼（二重送信を防ぐ）</li></ol>
+  <li>アンカレ・ステップからの送信を止めるよう、担当のClaudeに依頼し、15分待つ（二重送信を防ぐ。この間は、画面からの返信や一斉配信も送れない）</li>
+  <li>止まってから、プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li>
+  <li>自分のLINEから本番アカウントに「こんにちは」を1通送り、プロラインの自動返信が届くことを確認</li></ol>
+  <p class="small">アンカレ・ステップに戻すときは、送信を動かす前に、たまった予約や配信を片づけます（詳しい手順にあります）。</p>
   <p class="small">詳しい手順：<a href="https://github.com/yamuay/anchorage-line-crm/blob/main/docs/webhook-failover.md" target="_blank" rel="noopener">docs/webhook-failover.md（GitHub・非公開）</a></p></div>`;
 
 export async function settingsPage(engine, { flash, issued } = {}, { q = '', pick = '' } = {}) {

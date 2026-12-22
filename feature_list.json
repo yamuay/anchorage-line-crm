@@ -17,6 +17,20 @@
       "depends_on": [
         "OPS-001"
       ]
+    },
+    {
+      "id": "STEP-012",
+      "title": "友だち1人あての返信・予約送信に、画像・動画を添付する",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
+    },
+    {
+      "id": "STEP-013",
+      "title": "定期送信の残り：書き込めない予約が並んでも後ろの予約と、待ちに回った返信を送る（STEP-012 A5 の指摘1・A8 の指摘4）／ステップ配信が多くてもクーポン付き一斉配信を進める（指摘3 の残り。返信の分は STEP-012 で分けた）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-012"]
     }
   ]
 }

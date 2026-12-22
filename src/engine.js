@@ -80,11 +80,6 @@ export class Engine {
     if (!ok) await this.db.prepare('UPDATE users SET notified_at=NULL WHERE user_id=?').bind(user.user_id).run();
   }
 
-  // 管理画面の返信（本文・画像）をLINEの形にする
-  async replyMessages(user, { text, image }) {
-    return [...(text ? await this.render(user, [{ type: 'text', text }]) : []), ...(image ? [{ type: 'image', originalContentUrl: image, previewImageUrl: image }] : [])];
-  }
-
   async upsertUser(userId, fields) {
     const u = await this.getUser(userId);
     const now = this.now();
@@ -155,6 +150,7 @@ export class Engine {
 
   // 送信予定の時刻が来たものを処理。30秒以内の短い待ちはその場で続けて処理する。
   async processDue({ maxRounds = 20, maxQueries = MAX_QUERIES } = {}) {
+    if (this.line.stopped) return 0; // 送れない間に、位置だけ先へ進めない
     let sent = 0;
     // 停止中のシナリオの人は、その位置のまま待つ
     const off = JSON.stringify(Object.entries(await this.scenarios()).filter(([, s]) => !s.enabled).map(([id]) => id));

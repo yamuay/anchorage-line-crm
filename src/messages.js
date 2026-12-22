@@ -55,12 +55,13 @@ export async function saveIncoming(db, userId, row, at) {
     .bind(userId, 'in', row.kind, row.body, row.media_url, 'chat', at, row.read, row.ext_id).run();
   return r.meta?.changes !== 0;
 }
-export function outgoingStatements(db, userIds, messages, source, at) {
+// guard は、書いてよいかを確かめるSQLの条件 { sql, binds }
+export function outgoingStatements(db, userIds, messages, source, at, guard = null) {
   return messages.map((m) => {
     const row = outgoingRow(m);
     // 一斉配信でも1文で人数分の行を作る
-    return db.prepare("INSERT INTO messages (user_id, direction, kind, body, media_url, source, at, read) SELECT value,'out',?,?,?,?,?,1 FROM json_each(?)")
-      .bind(row.kind, row.body, row.media_url, source, at, JSON.stringify(userIds));
+    return db.prepare("INSERT INTO messages (user_id, direction, kind, body, media_url, source, at, read) SELECT value,'out',?,?,?,?,?,1 FROM json_each(?)" + (guard ? ` WHERE ${guard.sql}` : ''))
+      .bind(row.kind, row.body, row.media_url, source, at, JSON.stringify(userIds), ...(guard?.binds || []));
   });
 }
 

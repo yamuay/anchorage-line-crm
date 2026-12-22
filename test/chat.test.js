@@ -17,7 +17,7 @@ function setup() {
     delete: async (k) => { store.delete(k); },
   };
   const line = {
-    push: async (to, m) => { if (line.fail) throw new Error('LINE 429'); calls.push.push({ to, m }); },
+    push: async (to, m) => { if (line.fail) throw Object.assign(new Error('LINE 429'), { status: 429 }); calls.push.push({ to, m }); },
     reply: async (t, m) => calls.reply.push(m),
     multicast: async (to, m) => calls.multicast.push({ to, m }),
     profile: async () => ({ displayName: 'テスト' }),
@@ -27,7 +27,7 @@ function setup() {
   const env = { DB: fakeD1(), MEDIA, ADMIN_PASSWORD: 'test-pass', PUBLIC_URL: 'https://crm.example', __sleep: false };
   const engine = new Engine(env, line, () => T);
   const admin = (path, form, headers = {}) => handleAdmin(new Request(`https://crm.example${path}`, {
-    method: form ? 'POST' : 'GET', body: form ? new URLSearchParams(form) : undefined,
+    method: form ? 'POST' : 'GET', body: form ? new URLSearchParams(form.op === 'reply' ? { nonce: crypto.randomUUID(), ...form } : form) : undefined,
     headers: { authorization: `Basic ${btoa('a:test-pass')}`, ...headers },
   }), env, engine, line);
   const rows = async (where = '1=1') => (await env.DB.prepare(`SELECT * FROM messages WHERE ${where} ORDER BY id`).all()).results;

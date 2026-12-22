@@ -5,11 +5,13 @@ import { RICH_MENUS } from './config/richmenus.js';
 import { copyAllMedia } from './index.js';
 import { importStatus } from './importer.js';
 import { InputError, control, countTarget, createBroadcast, progress, runBroadcast, saveDraft, sendTest, upload } from './broadcast.js';
-import { broadcastPage } from './broadcast-page.js';
+import { broadcastPage, json } from './broadcast-page.js';
+import { MAX_MEDIA, cleanMedia, mediaLabels, newNonce, submitReply, what } from './reply.js';
+import { REPLY_CLIENT, REPLY_CSS } from './reply-client.js';
 import { changeScenario, saveScenario, testStep } from './scenario-edit.js';
 import { scenariosPage } from './scenario-page.js';
 import { login, ownerOnly } from './staff.js';
-import { checkSendAt, keywordRules, quota, waiting } from './extras.js';
+import { keywordRules, quota, waiting } from './extras.js';
 import { changeSettings, createLink, linksPage, settingsPage, statsPage } from './extra-pages.js';
 import { MEDIA_FILES } from './media-files.js';
 import { changeRules, rulesPage } from './rules.js';
@@ -70,6 +72,8 @@ export async function handleAdmin(req, env, engine, line) {
       const now = await progress(db, Number(body.id) || 0);
       return now ? Response.json(now) : Response.json({ error: '配信が見つかりません。' }, { status: 404 });
     } catch (e) {
+      // アップロードの想定外の失敗は、例外の文を画面にもログにも出さない
+      if (!(e instanceof InputError) && api[1] === 'upload') { console.error('upload', what(e)); return Response.json({ error: 'アップロードに失敗しました。もう一度お試しください。' }, { status: 500 }); }
       if (!(e instanceof InputError)) console.error('broadcast', e);
       return Response.json({ error: e instanceof InputError ? e.message : `処理に失敗しました：${e.message}` }, { status: e instanceof InputError ? 400 : 500 });
     }
@@ -118,28 +122,26 @@ export async function handleAdmin(req, env, engine, line) {
   const um = p.match(/^\/admin\/user\/([\w-]+)$/);
   if (um) {
     const id = um[1];
-    let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
-    let draft = {};
+    let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : url.searchParams.get('pending') ? '送信の結果を確認しています。二重に届くのを防ぐため、もう一度送らずに、数十分後にこの画面を開き直してください。' : '';
+    let draft = {}; const draftMedia = () => { try { return cleanMedia(draft.media); } catch { return []; } };
     if (req.method === 'POST' && form.op === 'reply') {
       const target = await engine.getUser(id);
-      const text = (form.text || '').trim(), image = (form.image || '').trim();
-      draft = { text, image, at: form.at };
+      draft = { text: (form.text || '').trim(), image: (form.image || '').trim(), media: form.media, at: form.at, nonce: form.nonce };
       if (!target) flash = '';
       else if (target.blocked) flash = 'ブロックされているため送信できません。';
-      else if (!text && !image) flash = '本文か画像URLを入れてください。';
-      else if (image && !/^https:\/\/\S+$/.test(image)) flash = '画像URLは https:// で始まるものを入れてください。';
       else {
         try {
-          if (form.at) {
-            await db.prepare('INSERT INTO scheduled_messages (user_id,text,image,send_at,by_name,created_at) VALUES (?,?,?,?,?,?)').bind(id, text, image, checkSendAt(form.at, engine.now()), me.name, engine.now()).run();
-            await engine.log(id, 'admin', `予約 ${form.at} (${me.name})`);
-            return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?scheduled=1` } });
-          }
-          await engine.sendPush(id, await engine.replyMessages(target, { text, image }), 'chat');
-          await engine.log(id, 'admin', `reply (${me.name})`);
+          const r = await submitReply(engine, target, draft, me.name);
           // 再読み込みで二重に送らないよう、送信後は表示用のページへ移す
-          return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?sent=1` } });
-        } catch (e) { if (!(e instanceof InputError)) await engine.log(id, 'error', `返信: ${e.message}`); flash = `送信できませんでした。${e.message}`; }
+          const done = form.at && r.status === 'waiting' ? 'scheduled' : { sent: 'sent', sending: 'pending', waiting: 'pending' }[r.status];
+          if (done) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?${done}=1` } });
+          flash = r.status === 'unknown' ? r.error : `送信できませんでした。${r.status === 'cancelled' ? 'この送信は取り消してあります。' : r.error || ''}`;
+          draft.nonce = ''; // 結果が決まったので、次に押したら新しい送信にする
+        } catch (e) {
+          if (e instanceof InputError) { flash = `送信できませんでした。${e.message}`; draft.nonce = ''; }
+          // 受け付けたかもしれない。同じ印を残すので、押し直しても二重に届かない
+          else { console.error('reply', what(e)); flash = '受け付けたか確認できませんでした。内容を変えずに、この画面でもう一度「返信する」を押してください（二重には届きません）。'; }
+        }
       }
     } else if (req.method === 'POST' && form.op === 'notify_test') {
       const target = await engine.getUser(id);
@@ -158,7 +160,7 @@ export async function handleAdmin(req, env, engine, line) {
       if (form.op === 'tag_add' && form.tag) { await engine.applyActions(id, { tagsAdd: [form.tag.trim()] }); flash = 'タグを付けました。'; }
       if (form.op === 'tag_remove') { await engine.applyActions(id, { tagsRemove: [form.tag] }); flash = 'タグを外しました。'; }
       if (form.op === 'menu' && RICH_MENUS[form.menu]) { await engine.setMenu(id, form.menu); flash = 'メニューを切り替えました。'; }
-      if (form.op === 'unschedule') { await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = '予約を取り消しました。'; }
+      if (form.op === 'unschedule') { const r = await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = r.meta?.changes ? '予約を取り消しました。' : '取り消せませんでした。すでに送り始めたか、送信済みです。'; }
       if (form.op === 'coupon_use') {
         // 店頭でクーポン画面を見せてもらえなかったとき用。期限内・未使用のものだけ
         const now = engine.now();
@@ -180,7 +182,8 @@ export async function handleAdmin(req, env, engine, line) {
     const ev = (await db.prepare('SELECT * FROM events WHERE user_id=? ORDER BY id DESC LIMIT 30').bind(id).all()).results;
     const templates = (await db.prepare('SELECT title, body FROM templates ORDER BY title').all()).results;
     const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
-    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
+    const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending','unknown') ORDER BY status IN ('waiting','sending') DESC, id DESC LIMIT 60").bind(id).all()).results
+      .filter((b, i, l) => ['waiting', 'sending'].includes(b.status) || i < l.findIndex((x) => !['waiting', 'sending'].includes(x.status)) + 10); // まだ終わっていないものは全部、終わったものは新しい10件
     const scenarios = await engine.scenarios();
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
@@ -191,12 +194,16 @@ export async function handleAdmin(req, env, engine, line) {
       <h3 id="talk">トーク</h3>
       <div class="talk">${talk.older ? `<p><a href="?before=${talk.older}#talk">↑ 古い履歴を見る</a></p>` : ''}${talk.list.map(bubble).join('') || 'まだトークはありません。'}${before ? `<p><a href="/admin/user/${esc(id)}#talk">↓ 最新に戻る</a></p>` : ''}</div>
       ${before ? '' : '<script>{const t=document.querySelector(".talk");t.scrollTop=t.scrollHeight}</script>'}
-      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `<form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="reply">
+      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `${REPLY_CSS}<form method="post" id="reply" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="reply"><input type="hidden" name="media"><input type="hidden" name="nonce" value="${esc(draft.nonce || newNonce())}">
         ${templates.length ? `<p>定型文 <select onchange="const t=this.form.text;t.setRangeText(this.value,t.selectionStart,t.selectionEnd,'end');this.selectedIndex=0;t.focus()"><option value="">選ぶと本文に入ります</option>${templates.map((t) => `<option value="${esc(t.body)}">${esc(t.title)}</option>`).join('')}</select></p>` : ''}
         <textarea name="text" maxlength="4500" placeholder="返信を入力">${esc(draft.text)}</textarea>
-        <p>画像URL（任意・https）<input name="image" size="40" value="${esc(draft.image)}"></p><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
-        <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>`}
-        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc((b.text || '[画像]').slice(0, 60))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+        <p><label>画像・動画を添付（合わせて${MAX_MEDIA}つまで） <input type="file" id="files" accept="image/jpeg,image/png,video/mp4" multiple></label> <span class="small" id="state"></span></p>
+        <p class="small">画像はJPEG・PNG（10MBまで）、動画はMP4（200MBまで）。本文のあとに、並んでいる順で届きます。選んだファイルは、送らなくても、URLを知っている人なら見られる場所に保存されます。</p>
+        <div class="att" id="att"></div><p id="msg" hidden></p>
+        <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
+        <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに順番に送るため、少し遅れることがあります。</p></form>
+        <script type="application/json" id="cfg">${json({ media: draftMedia(), max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
+        ${booked.map((b) => `<p class="small">${{ waiting: b.send_at <= b.created_at ? '送信待ち（まだ送っていません。数分で自動で送ります）' : '予約中', sending: '送信中（結果を確認しています）', error: '送信失敗', unknown: '届いたか不明' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
       <div class="card" id="coupons"><b>クーポン</b>
         ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
           const now = engine.now();

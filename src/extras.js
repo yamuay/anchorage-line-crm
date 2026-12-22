@@ -55,28 +55,6 @@ export async function saveKeyword(db, { keyword, match, body }, now) {
   await db.prepare('INSERT INTO keyword_rules (keyword,match,body,updated_at) VALUES (?,?,?,?) ON CONFLICT(keyword) DO UPDATE SET match=excluded.match, body=excluded.body, updated_at=excluded.updated_at').bind(k, m, text, now).run();
 }
 
-// ---------- 1人あての予約送信 ----------
-export async function sendScheduled(engine) {
-  const { db, line } = engine;
-  const due = (await db.prepare("SELECT s.*, u.blocked FROM scheduled_messages s LEFT JOIN users u ON u.user_id=s.user_id WHERE s.status='waiting' AND s.send_at<=? ORDER BY s.send_at LIMIT 5").bind(engine.now()).all()).results;
-  for (const s of due) {
-    // 先に「送信中」にしてから送る（同時に動いても二重に送らない）
-    const r = await db.prepare("UPDATE scheduled_messages SET status='sending' WHERE id=? AND status='waiting'").bind(s.id).run();
-    if (!r.meta?.changes) continue;
-    const fail = (m) => db.batch([db.prepare("UPDATE scheduled_messages SET status='error', error=? WHERE id=?").bind(m.slice(0, 500), s.id), engine.logStatement(s.user_id, 'error', `予約送信: ${m}`)]);
-    if (s.blocked !== 0) { await fail('ブロックされているため送信できませんでした。'); continue; }
-    const key = crypto.randomUUID();
-    try {
-      const msgs = await engine.replyMessages(await engine.getUser(s.user_id), s);
-      try { await line.push(s.user_id, msgs, key); } catch (e) {
-        if (e.status && e.status < 500) { if (e.status !== 409) throw e; } else { try { await line.push(s.user_id, msgs, key); } catch (e2) { if (e2.status !== 409) throw e2; } }
-      }
-      await engine.record([s.user_id], msgs, 'chat', [db.prepare("UPDATE scheduled_messages SET status='sent' WHERE id=?").bind(s.id)]);
-    } catch (e) { await fail(e.message); }
-  }
-  return due.length;
-}
-
 // ---------- 今月の通数 ----------
 export async function quota(line) {
   if (!line.quota) return null;

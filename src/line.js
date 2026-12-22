@@ -10,8 +10,10 @@ export async function verifySignature(secret, body, signature) {
 }
 
 export class Line {
-  constructor(token, fetcher = (...a) => fetch(...a)) { this.token = token; this.fetch = fetcher; this.calls = 0; }
+  // stopped：プロラインへ切り戻している間など、お客様への送信をすべて止める（docs/webhook-failover.md）
+  constructor(token, fetcher = (...a) => fetch(...a), stopped = false) { this.token = token; this.fetch = fetcher; this.calls = 0; this.stopped = stopped; }
   async call(method, path, body, retryKey) {
+    if (this.stopped && method !== 'GET') throw Object.assign(new Error('アンカレ・ステップからの送信を止めています。'), { status: 403 });
     this.calls++;
     const res = await this.fetch(API + path, {
       method,

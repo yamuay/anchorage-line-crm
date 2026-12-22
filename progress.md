@@ -3,6 +3,38 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## STEP-012 1人あての返信に画像・動画を添付する — Claude 2026-12-22
+
+> Ryota 2026-12-22「ユーザへの送信には画像や動画を添付できるようにしてください。」（友だちの画面 `/admin/user/…` を指して）。ブランチ `claude/project-thread-qrpd0c`。
+
+- **変更ファイル**: `src/reply.js`（新規。確認・送信・送り直し）、`src/reply-client.js`（新規。画面で動く部分）、`src/admin.js`（返信フォーム、予約の一覧）、`src/engine.js`・`src/messages.js`・`src/index.js`、`migrations/0012_reply_media.sql`（`scheduled_messages.media` を追加）、`test/reply-media.test.js`（新規）、`test/fakedb.js`、`src/extras.js`（予約送信を `src/reply.js` へ移した）、`README.md`、`feature_list.json`、`review_feedback/STEP-012_A1_summary.md`
+- **しくみ**: アップロードは一斉配信と同じもの（`/admin/broadcast/upload`、R2）を使う。画面はファイルを先にアップロードし、URL の一覧を返信フォームと一緒に送る。本文と添付は 1 回の push にまとめる。予約は `media` に JSON で保存し、以前の `image` だけの予約もそのまま送れる
+- **自分の解釈で決めたこと**: (1) 「ユーザへの送信」は、友だちの画面の「返信する」と予約送信 (2) 添付は画像 URL も合わせて 4 つまで（LINE は 1 回 5 件まで。超えると 2 回に分かれて 2 通分になる） (3) 画像の URL 指定は残し、折りたたんだ (4) スタッフも添付できる（一斉配信のアップロードはもともとスタッフも使える） (5) 結果が分からない送信は、自動で確かめ直して約 1 日で打ち切る (6) 動画は MP4 だけ（一斉配信と同じ。iPhone の MOV は断る）
+- **Codex 呼び出し**: STEP-012-A1（1/10、`8a4d688`、パッチ SHA-256 `10aa2ecc551f898c3a793a8e9fd59f783bf7cc6af0188726903c4a81739c4978`）FAIL（P1 3・P2 2。P1 の 2 件は PR の前からある問題）。要約は `review_feedback/STEP-012_A1_summary.md`
+- **Codex 呼び出し**: STEP-012-A10（10/10、`cb8ffda`、パッチ SHA-256 `8a27ad3ef5c4686509cbe662016ad75541dae2a5bc9187144d6965f0e61bcc12`）FAIL（P1 5・P2 1）。要約は `review_feedback/STEP-012_A10_summary.md`。**上限の 10 回を使い切ったので止めた。マージしない。** 進め方は持ち主の判断待ち（添付だけに絞る／直し続ける／止める）
+- **Codex 呼び出し**: STEP-012-A9（9/10、`a914eb7`、パッチ SHA-256 `777629ffe27de5a9d65d34916e6ef0dde0b9c49991a2cea2079f2d9f6221d43c`）FAIL（P1 3・P2 2）。要約は `review_feedback/STEP-012_A9_summary.md`
+- **A9 のあとの修正**: 送り直しは、行を取ったあとの内容を見て決め、保存済みの内容と時刻を上書きしない。切り戻しのために、お客様への送信をすべて止める設定（`SEND_STOP`。`src/line.js`・`src/index.js`・`src/engine.js`・`src/reply.js`）を足した。切り戻しの手順と README の戻す手順に、確認中の返信を手で止める SQL、送信を動かす前の片づけ、返信の定期実行を先に外すことを足した
+- **Codex 呼び出し**: STEP-012-A8（8/10、`fb3c012`、パッチ SHA-256 `ffc9dfd10bcc85033c144648476926b37afa0cda5ebf3445d581107d1a7fff2f`）FAIL（P1 1・P2 6）。要約は `review_feedback/STEP-012_A8_summary.md`
+- **A8 のあとの修正**: 返信の定期実行で、1 行を始める前に LINE への呼び出しが 2 回分残っていることを確かめる（1 回の処理で 50 回まで）。予約を読めなくても、途中で止まった返信は確かめ直す。README の反映・戻す手順に定期実行の切り替え（最大 15 分）を足した。切り戻しの手順（`docs/webhook-failover.md`・設定の画面）は、アンカレ・ステップの配信を止めてからプロラインを再開する順に変え、目安を 30 分にした
+- **Codex 呼び出し**: STEP-012-A7（7/10、`bd22f3e`、パッチ SHA-256 `340dce50f500789dc3ce0a8a501b194eabf81f34f1133200d1f7d06e1ab8ea2c`）FAIL（P1 1・P2 7）。要約は `review_feedback/STEP-012_A7_summary.md`
+- **A7 のあとの修正**: 1 人あての返信・予約を、別の定期実行（`1-59/5 * * * *`）に分けた（`wrangler.toml`・`src/index.js`・`src/reply.js`）。予約が送られるのは、時刻の 1〜6 分後になる。このアカウントの Worker は 1 つで、定期実行は 2 つ（無料プランは 5 つまで）
+- **Codex 呼び出し**: STEP-012-A6（6/10、`1f00a53`、パッチ SHA-256 `18d44df39dff5dfac254444f6d762b55ad99a2a187d7890640ce87be6f470687`）FAIL（P1 2・P2 4）。要約は `review_feedback/STEP-012_A6_summary.md`
+- **A6 のあとの修正**: 途中で止まった返信の確かめ直しを、予約・ステップ配信・一斉配信のあとに回し、残った枠だけで行う（混んでいる間は遅れる）。添付したファイルが URL で見られることを画面に書いた。使わなかった添付の削除は、していない（別の作業）
+- **Codex 呼び出し**: STEP-012-A5（5/10、`530da93`、パッチ SHA-256 `3a7efefc4356f1e070b7cd3dde7194440e99d508bea8b6ddd9449dae0ce9fc6d`）FAIL（P1 4・P2 4）。要約は `review_feedback/STEP-012_A5_summary.md`
+- **A5 のあとの修正**: 再送キーを、整えたあとの内容から作る。送り始めた時刻で記録する。名前・店舗・ブロックを送る直前に読む。戻す手順で、新しく送り始めることも止める。アップロードの想定外の失敗の文言
+- **STEP-013 に分けたもの**（コーディネーター（Claude）の判断 2026-12-22。Ryota の回答ではない）: A5 の P1 #1（書き込みに失敗し続ける行が 13 以上並ぶと、後ろの返信が送られない）と #3（返信・ステップ・一斉配信が 1 回 50 回の問い合わせの枠を分け合い、返信が多いとクーポン付き一斉配信が後回しになる。`src/broadcast.js` は、それまでに 8 回を超えていると送らない）。直し方の案: 読む位置を行の書き込みと別に覚えて回す／処理ごとに枠を決めるか、定期実行を分ける
+- **Codex 呼び出し**: STEP-012-A4（4/10、`a9fecbc`、パッチ SHA-256 `9d2cabf6752ff033f8aeb34b17b02f4c10f90298e492061f8ba93801dcdc8cb3`）FAIL（P1 3・P2 4）。要約は `review_feedback/STEP-012_A4_summary.md`
+- **A4 のあとの修正**: 記録の時刻を、送れた時刻（409 なら最初に送り始めた時刻）にする（migration 0012 に `pushed_at`）。書き込めない行を飛ばす。返信の処理の問い合わせを 20 回ほどに抑える。前の版に戻すときは、トリガーで受け付けを止める
+- **Codex 呼び出し**: STEP-012-A3（3/10、`fa06ed5`、パッチ SHA-256 `d86334d4b8c3006d2b757aff861a2b87f0fd9a7494bff8670594905590391908`）FAIL（P1 4・P2 4）。要約は `review_feedback/STEP-012_A3_summary.md`
+- **A3 のあとの修正**: 記録の時刻を最初に送ろうとした時刻にする。受け付けたあとの失敗を「送信できませんでした」と見せない。結果が分からないものを失敗と決めない。失敗し続ける行があっても、あとの予約を送る。取り消しの結果を正しく出す
+- **Codex 呼び出し**: STEP-012-A2（2/10、`615c07f`、パッチ SHA-256 `91eb81213cf6bdb716b5fc0a19291fddd494b30ae770929564f436ab1e841e76`）FAIL（P1 5・P2 2）。要約は `review_feedback/STEP-012_A2_summary.md`
+- **A2 のあとの修正**: 今すぐの返信も `scheduled_messages` に 1 行作ってから送る形にそろえた（`src/reply.js`）。送る内容を先に保存し、結果が分からないものは同じ再送キーで確かめ直し、期限を過ぎたら「届いたか不明」にする。migration 0012 に `payload`・`first_at`・`claim` を足した（まだ本番に流していない）
+- **A1 のあとの修正**: 壊れた添付があっても画面を開ける。同じ操作の二重送信・二重予約を止める。途中で止まった予約を同じ再送キーで送り直す。差し込んだあとの長さと件数を確かめる。README に反映と戻し方。migration 0012 に `retry_key`・`claimed_at` を足した（まだ本番に流していない）
+- **PASS**: `npm test` 143 件（Linux、Node 22、A9 の修正のあと）。ヘッドレスの Chromium で、LINE と R2 を偽物にして、画像 2 枚と 9MB の動画の添付・外す・送信・予約、MOV・5 つ以上・空・アップロード中の送信を断ることを確かめた（中身の無い MP4 なので、表紙の自動作成と再生は確かめていない）
+- **NOT RUN**: 実際の LINE での受信、iPhone・Android の実機、切り戻しと前の版への戻しを Cloudflare で実際に行うこと、Windows での `npm test`
+- **本番への反映**: 先に `migrations/0012_reply_media.sql` を本番 D1 に 1 回だけ流し、それから deploy する（逆にすると、間の予約送信が失敗する。手順は README）。どちらも持ち主の確認のあと
+- **人が確かめる項目**: (1) テスト用アカウントの自分あてに、画像と動画を送って、LINE で開けること (2) 予約でも届くこと
+
 ## STEP-003 A9 の軽い指摘（P2）を直す — Claude 2026-12-21
 
 > PR 26（`603d7ea`）は Codex A9 が PASS（P2 2 件）、Claude がマージした（`3acab78`）。P2 2 件をこの PR で直す。ブランチ `step-003-a9-docs`。STEP-003 の Codex は 9/10 回使ったので、この PR のレビュー（A10）が最後の 1 回。
