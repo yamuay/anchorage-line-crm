@@ -18,20 +18,22 @@
 ## 注意
 - プロラインのメッセージを「稼働中」に戻すと、止まっていた人にそのメッセージが送られます。アンカレ・ステップから同じものを送った後だと二重に届くため、戻すかどうかは早めに決めます。
 - LINE の Webhook はリダイレクトを追わないので、URL は `https://step.anchorage.asia/webhook`（または旧 `https://crm.anchorage.asia/webhook`）をそのまま指定します。
-- 再びアンカレ・ステップに戻すときは、Webhook URL を `https://step.anchorage.asia/webhook` にして「検証」し、プロライン側を再び止めます。送信を動かす前に、下の「アンカレ・ステップの送信を動かす前に」を必ず行います。
+- 再びアンカレ・ステップに戻すときは、下の「アンカレ・ステップに戻すとき」の順に行います（送信を止めたまま Webhook だけ戻すと、自動応答が届きません）。
 - 3〜27 分の間は、お客様のメッセージはプロラインに届きますが、プロラインのシナリオは止まったままです。この間に届いたものは、プロラインのトークで確かめて返します。
 - 送信を止めている間に、`--var SEND_STOP:1` を付けずに deploy すると、送信が動き出します。
 
-## アンカレ・ステップの送信を動かす前に
+## アンカレ・ステップに戻すとき
 止めている間に時刻を過ぎたものは、動かすとまとめて送られます。プロラインで対応したものが二重に届かないように、先に片づけます（データベースへの書き込みは、流す前に持ち主に確認）。
-1. 結果を確認中の返信を、送り直さない状態にする（送る内容と再送キーは消えない。相手には、届いたか確かめる）
+1. プロライン側のシナリオを再び止める
+2. 結果を確認中の返信を、送り直さない状態にする（送る内容と再送キーは消えない。相手には、届いたか確かめる）
    `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, text FROM scheduled_messages WHERE status='sending' ORDER BY id"`
    `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='unknown', error='届いたか確認できていません（手で止めました）' WHERE status='sending'"`
-2. 送信待ちの返信を確かめ、要らないものを友だちの画面で取り消す
+3. 送信待ちの返信を確かめ、要らないものを友だちの画面で取り消す
    `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at, text FROM scheduled_messages WHERE status='waiting' ORDER BY send_at"`
-3. 途中の一斉配信・予約した一斉配信を確かめ、要らないものを「一斉配信」の画面で中止・取り消す
-4. プロラインで送ったシナリオを、「シナリオ」の画面で停止する
-5. `npm run deploy`（`SEND_STOP` が外れる）
+4. 途中の一斉配信・予約した一斉配信を確かめ、要らないものを「一斉配信」の画面で中止・取り消す
+5. プロラインで送ったシナリオを、「シナリオ」の画面で停止する
+6. `npm run deploy`（`SEND_STOP` が外れて、送信が動き出す）
+7. Webhook URL を `https://step.anchorage.asia/webhook` にして「検証」し、自分のLINEから 1 通送って、自動返信が届くことを確かめる
 
 ## 記録
 切り戻しを行ったら、日時・理由・担当・確認結果（PASS / FAIL）をこのファイルの下に追記します。
