@@ -14,6 +14,8 @@ const LEASE = 15 * 60e3; // これより長く「送信中」なら、途中で�
 export const REPLY_CRON = '1-59/5 * * * *';
 // 問い合わせは1回の処理で50回まで。1行に最大8回（ふつうは3回）。予約が多くても、確かめ直しの分（10回以上）を必ず残す
 const SEND_QUERIES = 22, RECOVER_QUERIES = 40, MAX_ROWS = 20;
+// LINEへの呼び出しも1回の処理で50回まで（問い合わせとは別に数える）。1行で最大2回送るので、始める前に2回分あることを確かめる
+const MAX_CALLS = 50 - 2;
 const KEY_LIFE = 23 * 3600e3; // LINEが再送キーを覚えているのは24時間。余裕を1時間とる
 
 // 添付（JSON）を確かめて整える
@@ -139,16 +141,20 @@ async function dispatch(engine, s) {
 // 何行か続けて送る。1行の失敗で止めない
 async function each(engine, rows, max) {
   for (const s of rows) {
-    if (engine.db.count > max) break; // 残りは次の回
+    if (engine.db.count > max || engine.line.calls > MAX_CALLS) break; // 残りは次の回
     try { await dispatch(engine, s); } catch (e) { console.error('reply cron', what(e)); }
   }
 }
 // 定期実行：時刻が来た予約を送り、途中で止まったものを確かめ直す
 export async function runReplies(engine) {
   const { db } = engine, now = engine.now();
-  const { results: due } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(now).all();
-  await each(engine, due, SEND_QUERIES);
+  let failed; // 予約を読めなくても、確かめ直しは進める。失敗は最後に伝える
+  try {
+    const { results: due } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(now).all();
+    await each(engine, due, SEND_QUERIES);
+  } catch (e) { failed = e; }
   // 順番は毎回変える（書き込めない行があっても、ほかの行にいつか必ず番が来る）
   const { results: stuck } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY RANDOM() LIMIT ${MAX_ROWS}`).bind(now - LEASE).all();
   await each(engine, stuck, RECOVER_QUERIES);
+  if (failed) throw new Error(`reply cron: 予約を読めない (${what(failed)})`);
 }

@@ -10,7 +10,7 @@ import { waiting } from '../src/extras.js';
 import { REPLY_CRON, runReplies } from '../src/reply.js';
 
 // 本番では1回の処理ごとに Engine を作り直すので、問い合わせの数も数え直す
-const sendScheduled = async (engine) => { engine.db.count = 0; await runReplies(engine); };
+const sendScheduled = async (engine) => { engine.db.count = 0; engine.line.calls = 0; await runReplies(engine); };
 const T0 = Date.parse('2026-12-22T10:00:00+09:00');
 const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
@@ -19,7 +19,7 @@ function setup() {
   const env = s.env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
   // LINE と同じく、受け付けた再送キーがもう一度来たら 409 を返す
   const keys = new Set();
-  const line = { push: async (to, m, key) => { if (s.fail) throw Object.assign(new Error('LINE 400: 秘密の中身'), { status: s.fail }); if (keys.has(key)) throw Object.assign(new Error('LINE 409'), { status: 409 }); if (key) keys.add(key); s.calls.push({ to, m }); if (s.lost) throw new Error('応答が届かない'); } };
+  const line = { calls: 0, push: async (to, m, key) => { if (++line.calls > 50) throw new Error('Too many subrequests'); if (s.fail) throw Object.assign(new Error('LINE 400: 秘密の中身'), { status: s.fail }); if (keys.has(key)) throw Object.assign(new Error('LINE 409'), { status: 409 }); if (key) keys.add(key); s.calls.push({ to, m }); if (s.lost) throw new Error('応答が届かない'); } };
   env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
   s.q = (x) => env.DB.raw.prepare(x).all();
   s.exec = (x) => env.DB.raw.exec(x);
@@ -313,6 +313,24 @@ test('確かめ直しは、予約がたくさんあっても毎回進む。上�
     assert.ok(s.engine.db.count < 50, String(s.engine.db.count));
     assert.ok(s.calls.filter((c) => c.to === 'U2').length >= 1); assert.ok(s.calls.filter((c) => c.to !== 'U2').length >= 3);
   }
+});
+
+test('LINEへの呼び出しは、送り直しが続いても1回の処理で50回まで。残りの行は手をつけず次の回に送る', async () => {
+  const s = setup(); stuck(s, 20, 'U1'); s.fail = 500;
+  for (let i = 0; i < 9; i++) s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','予約${i}',${T0},1)`);
+  await sendScheduled(s.engine);
+  assert.ok(s.line.calls > 40 && s.line.calls <= 50, String(s.line.calls)); assert.ok(s.engine.db.count < 50);
+  // 始めた行は必ず2回試している（途中で枠が切れた行は無い）
+  assert.equal(s.q(`SELECT * FROM scheduled_messages WHERE claimed_at=${T0}`).length * 2, s.line.calls);
+  s.fail = 0; await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 29 - s.q(`SELECT * FROM scheduled_messages WHERE claimed_at=${T0} AND status='sending'`).length);
+});
+
+test('予約を読めなくても、途中で止まった返信は確かめ直す。失敗は伝える', async () => {
+  const s = setup(), db = s.env.DB, prepare = db.prepare; stuck(s, 1, 'U1');
+  db.prepare = (q) => { if (q.includes("status='waiting' AND send_at")) throw new Error('秘密の中身'); return prepare(q); };
+  await assert.rejects(sendScheduled(s.engine), (e) => /予約を読めない/.test(e.message) && !e.message.includes('秘密'));
+  assert.equal(s.calls.length, 1);
 });
 
 test('書き込めない「送信中」の行がたくさんあっても、ほかの行を確かめ直し、予約も送る', async () => {
