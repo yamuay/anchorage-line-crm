@@ -17,6 +17,27 @@
       "depends_on": [
         "OPS-001"
       ]
+    },
+    {
+      "id": "STEP-013",
+      "title": "1人あての返信・予約送信の堅牢化：二重送信の防止、途中で止まった送信の送り直し、書き込めない予約が並んでも後ろを送る（PR 28 の STEP-012 で試して見送った分）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-014"]
+    },
+    {
+      "id": "STEP-014",
+      "title": "1人あての返信・予約送信に、画像・動画を添付できるようにする（添付だけ。STEP-012 を絞ったもの）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
+    },
+    {
+      "id": "STEP-015",
+      "title": "テスト用の環境（Worker・D1・R2・LINE の値）を本番と分ける。README の「テスト用アカウントでの検証」が本番と同じものを使う手順になっている（STEP-014 A5 の C7）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
     }
   ]
 }
