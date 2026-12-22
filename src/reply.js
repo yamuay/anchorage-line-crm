@@ -13,6 +13,7 @@ const LEASE = 15 * 60e3; // これより長く「送信中」なら、途中で�
 // データベースの問い合わせは1回の処理で50回まで。ステップ配信（32回まで）と一斉配信の分を残す。
 // 1行に3回（クーポンの差し込みは最大4回増える）なので、ふつうは5行、最大でも20回ほどで終わる
 const MAX_QUERIES = 13, MAX_ROWS = 20;
+const RECOVER_QUERIES = 38, RECOVER_CALLS = 35; // 確かめ直しを始めてよい上限（1行に問い合わせは最大8回、LINEは2回。1回に5行まで）
 const KEY_LIFE = 23 * 3600e3; // LINEが再送キーを覚えているのは24時間。余裕を1時間とる
 
 // 添付（JSON）を確かめて整える
@@ -135,14 +136,21 @@ async function dispatch(engine, s) {
   } catch (e) { console.error('reply record', what(e)); }
 }
 
-// 定期実行：時刻が来た予約と、途中で止まったものを送る
-export async function sendScheduled(engine) {
-  const old = engine.now() - LEASE;
-  const due = (await engine.db.prepare(`SELECT s.* FROM scheduled_messages s
-    WHERE (s.status='waiting' AND s.send_at<=?1) OR (s.status='sending' AND COALESCE(s.claimed_at,s.send_at)<=?2) ORDER BY COALESCE(s.claimed_at,s.send_at) LIMIT ${MAX_ROWS}`).bind(engine.now(), old).all()).results;
-  for (const s of due) {
-    if (engine.db.count > MAX_QUERIES) break; // 残りは次の回
-    try { await dispatch(engine, s); } catch (e) { console.error('sendScheduled', what(e)); }
+// 定期実行：何行か続けて送る。1行の失敗で止めない
+async function each(engine, rows, max) {
+  for (const s of rows) {
+    if (engine.db.count > max) break; // 残りは次の回
+    try { await dispatch(engine, s); } catch (e) { console.error('reply cron', what(e)); }
   }
-  return due.length;
+}
+// 時刻が来た予約（まだ送り始めていないもの）
+export async function sendScheduled(engine) {
+  const { results } = await engine.db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(engine.now()).all();
+  await each(engine, results, MAX_QUERIES);
+}
+// 途中で止まったものの確かめ直し。ふつうの予約・ステップ配信・一斉配信を遅らせないように、最後に、残った枠だけで行う
+export async function recoverReplies(engine) {
+  if (engine.db.count > RECOVER_QUERIES || engine.line.calls > RECOVER_CALLS) return;
+  const { results } = await engine.db.prepare(`SELECT * FROM scheduled_messages WHERE status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY COALESCE(claimed_at,send_at) LIMIT 5`).bind(engine.now() - LEASE).all();
+  await each(engine, results, RECOVER_QUERIES);
 }

@@ -198,7 +198,7 @@ export async function handleAdmin(req, env, engine, line) {
         ${templates.length ? `<p>定型文 <select onchange="const t=this.form.text;t.setRangeText(this.value,t.selectionStart,t.selectionEnd,'end');this.selectedIndex=0;t.focus()"><option value="">選ぶと本文に入ります</option>${templates.map((t) => `<option value="${esc(t.body)}">${esc(t.title)}</option>`).join('')}</select></p>` : ''}
         <textarea name="text" maxlength="4500" placeholder="返信を入力">${esc(draft.text)}</textarea>
         <p><label>画像・動画を添付（合わせて${MAX_MEDIA}つまで） <input type="file" id="files" accept="image/jpeg,image/png,video/mp4" multiple></label> <span class="small" id="state"></span></p>
-        <p class="small">画像はJPEG・PNG（10MBまで）、動画はMP4（200MBまで）。本文のあとに、並んでいる順で届きます。</p>
+        <p class="small">画像はJPEG・PNG（10MBまで）、動画はMP4（200MBまで）。本文のあとに、並んでいる順で届きます。選んだファイルは、送らなくても、URLを知っている人なら見られる場所に保存されます。</p>
         <div class="att" id="att"></div><p id="msg" hidden></p>
         <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに順番に送るため、少し遅れることがあります。</p></form>
