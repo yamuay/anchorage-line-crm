@@ -76,7 +76,9 @@ export default {
     const engine = new Engine(env, new Line(env.LINE_CHANNEL_ACCESS_TOKEN));
     ctx.waitUntil((async () => {
       let busy = false;
-      try { await sendScheduled(engine); await engine.processDue(); await startDue(engine); busy = await runPending(engine); } finally {
+      // 予約送信の失敗で、ステップ配信と一斉配信を止めない
+      try { await sendScheduled(engine); } catch (e) { console.error('sendScheduled', e?.message); }
+      try { await engine.processDue(); await startDue(engine); busy = await runPending(engine); } finally {
         // 一斉配信の途中や、配信が重なったときは、履歴の取り込みを次の回に回す
         if (!busy && engine.db.count < 38) await runImport(env);
       }

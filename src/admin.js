@@ -133,11 +133,13 @@ export async function handleAdmin(req, env, engine, line) {
           // 再読み込みで二重に送らないよう、送信後は表示用のページへ移す
           const done = form.at && r.status === 'waiting' ? 'scheduled' : { sent: 'sent', sending: 'pending', waiting: 'pending' }[r.status];
           if (done) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?${done}=1` } });
-          flash = r.status === 'cancelled' ? 'この予約は取り消してあります。' : r.error || '';
-        } catch (e) { flash = e instanceof InputError ? e.message : '処理に失敗しました。トークを確かめてから、もう一度お試しください。'; if (!(e instanceof InputError)) { console.error('reply', e?.message); draft.keep = true; } }
-        flash = `送信できませんでした。${flash}`;
-        // 結果が決まった操作は、次に押したら新しい送信にする。結果が分からないときは同じ印を残し、二重に送らない
-        if (!draft.keep) draft.nonce = '';
+          flash = r.status === 'unknown' ? r.error : `送信できませんでした。${r.status === 'cancelled' ? 'この送信は取り消してあります。' : r.error || ''}`;
+          draft.nonce = ''; // 結果が決まったので、次に押したら新しい送信にする
+        } catch (e) {
+          if (e instanceof InputError) { flash = `送信できませんでした。${e.message}`; draft.nonce = ''; }
+          // 受け付けたかもしれない。同じ印を残すので、押し直しても二重に届かない
+          else { console.error('reply', e?.message); flash = '受け付けたか確認できませんでした。内容を変えずに、この画面でもう一度「返信する」を押してください（二重には届きません）。'; }
+        }
       }
     } else if (req.method === 'POST' && form.op === 'notify_test') {
       const target = await engine.getUser(id);
@@ -156,7 +158,7 @@ export async function handleAdmin(req, env, engine, line) {
       if (form.op === 'tag_add' && form.tag) { await engine.applyActions(id, { tagsAdd: [form.tag.trim()] }); flash = 'タグを付けました。'; }
       if (form.op === 'tag_remove') { await engine.applyActions(id, { tagsRemove: [form.tag] }); flash = 'タグを外しました。'; }
       if (form.op === 'menu' && RICH_MENUS[form.menu]) { await engine.setMenu(id, form.menu); flash = 'メニューを切り替えました。'; }
-      if (form.op === 'unschedule') { await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = '予約を取り消しました。'; }
+      if (form.op === 'unschedule') { const r = await db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE id=? AND user_id=? AND status='waiting'").bind(Number(form.id) || 0, id).run(); flash = r.meta?.changes ? '予約を取り消しました。' : '取り消せませんでした。すでに送り始めたか、送信済みです。'; }
       if (form.op === 'coupon_use') {
         // 店頭でクーポン画面を見せてもらえなかったとき用。期限内・未使用のものだけ
         const now = engine.now();
@@ -198,7 +200,7 @@ export async function handleAdmin(req, env, engine, line) {
         <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>
         <script type="application/json" id="cfg">${json({ media: draftMedia(), max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
-        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中（結果を確認しています）', error: '送信失敗', unknown: '届いたか不明' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+        ${booked.map((b) => `<p class="small">${{ waiting: b.send_at <= b.created_at ? '送信待ち（まだ送っていません。数分で自動で送ります）' : '予約中', sending: '送信中（結果を確認しています）', error: '送信失敗', unknown: '届いたか不明' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media), b.image ? '[画像]' : ''].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
       <div class="card" id="coupons"><b>クーポン</b>
         ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
           const now = engine.now();

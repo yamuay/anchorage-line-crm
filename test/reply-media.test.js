@@ -4,8 +4,11 @@ import assert from 'node:assert/strict';
 import { fakeD1 } from './fakedb.js';
 import { Engine } from '../src/engine.js';
 import { handleAdmin } from '../src/admin.js';
-import { sendScheduled } from '../src/reply.js';
+import { waiting } from '../src/extras.js';
+import { sendScheduled as run } from '../src/reply.js';
 
+// 本番では1回の処理ごとに Engine を作り直すので、問い合わせの数も数え直す
+const sendScheduled = (engine) => { engine.db.count = 0; return run(engine); };
 const T0 = Date.parse('2026-12-22T10:00:00+09:00');
 const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
@@ -177,6 +180,69 @@ test('予約するときに、差し込んだあとの長さを確かめる。�
   assert.equal(s.q('SELECT * FROM coupons').length, 0); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
   s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine);
   assert.match(s.calls[0].m[0].text, /^https:\/\/crm\.example\/c\/\w{16}$/); assert.equal(s.q('SELECT * FROM coupons').length, 1);
+});
+
+test('確かめ直しの間に届いたお客様のメッセージは、未返信に残る', async () => {
+  const s = setup(), db = s.env.DB, batch = db.batch; db.batch = async () => { throw new Error('D1'); };
+  await s.reply('', { text: 'a' }); db.batch = batch;
+  s.exec(`INSERT INTO messages (user_id,direction,kind,body,source,at) VALUES ('U1','in','text','追加の質問','chat',${T0 + 5 * 60e3})`);
+  s.now += 16 * 60e3; await sendScheduled(s.engine);
+  assert.equal(s.q("SELECT at FROM messages WHERE direction='out'")[0].at, T0);
+  assert.equal((await waiting(s.env.DB, s.now)).length, 1);
+});
+
+test('受け付けたあとの失敗は「送信できませんでした」と言わず、画面に状態を出し、あとで1回だけ届ける', async () => {
+  const s = setup(), get = s.engine.getUser.bind(s.engine); let n = 0;
+  s.engine.getUser = async (u) => { if (++n === 2) throw new Error('D1'); return get(u); }; // 組み立ての途中で失敗
+  assert.equal((await s.reply([IMG], N)).headers.get('location'), '/admin/user/U1?pending=1');
+  assert.equal(s.calls.length, 0);
+  assert.match(await (await s.reply('', { op: 'none' })).text(), /送信中（結果を確認しています）/);
+  s.now += 16 * 60e3; await sendScheduled(s.engine); assert.equal(s.calls.length, 1);
+  // 書き込めたか分からないときは、同じ印を残す
+  const t = setup(), db = t.env.DB, prepare = db.prepare; let hit = false;
+  db.prepare = (q) => { const st = prepare(q); if (!hit && q.startsWith('INSERT INTO scheduled_messages')) return { bind: (...a) => ({ run: async () => { hit = true; await st.bind(...a).run(); throw new Error('D1'); } }) }; return st; };
+  const body = await (await t.reply([IMG], N)).text();
+  assert.match(body, /受け付けたか確認できませんでした/); assert.ok(!body.includes('送信できませんでした')); assert.match(body, new RegExp(`value="${N.nonce}"`)); assert.match(body, /送信待ち/);
+  assert.equal((await t.reply([IMG], N)).headers.get('location'), '/admin/user/U1?sent=1'); assert.equal(t.calls.length, 1);
+});
+
+test('結果が分からないあとに断られても、失敗と決めずに確かめ続ける', async () => {
+  const s = setup(), push = s.line.push; let n = 0;
+  s.line.push = async (...a) => { if (!n++) { await push(...a); throw new Error('時間切れ'); } throw Object.assign(new Error('x'), { status: 400 }); };
+  assert.equal((await s.reply([IMG])).headers.get('location'), '/admin/user/U1?pending=1');
+  s.line.push = push; s.now += 16 * 60e3; await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM messages').length, 1);
+});
+
+test('失敗し続ける行があっても、あとの予約は送る。準備の失敗が1日続いたらやめる', async () => {
+  const s = setup(), get = s.engine.getUser.bind(s.engine);
+  s.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U2','B',0,1)");
+  for (let i = 0; i < 5; i++) s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U2','x',${T0 - 9 + i},1)`);
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0},1)`);
+  s.engine.getUser = async (u) => { if (u === 'U2') throw new Error('D1'); return get(u); };
+  s.now = T0 + 1; await sendScheduled(s.engine); s.now += 5 * 60e3; await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
+  s.now += 24 * 3600e3; await sendScheduled(s.engine);
+  assert.equal(s.q("SELECT * FROM scheduled_messages WHERE status='error'").length, 5); assert.equal(s.calls.length, 1);
+});
+
+test('失敗の記録が書けなくても、失敗と決める', async () => {
+  const s = setup(); s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','x',${T0},1)`);
+  s.engine.log = async () => { throw new Error('D1'); }; s.fail = 400; await sendScheduled(s.engine);
+  assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'error');
+});
+
+test('同じ行を同時に処理しても、クーポンは1枚。取り消しが間に合わなければ、そう伝える', async () => {
+  const s = setup(); await s.reply('', { text: '[[coupon:trial]]', at: '2026-12-22T12:00' }); s.now = T0 + 3 * 3600e3;
+  await Promise.all([sendScheduled(s.engine), sendScheduled(s.engine)]);
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM coupons').length, 1);
+  assert.match(await (await s.reply('', { op: 'unschedule', id: '1' })).text(), /取り消せませんでした/);
+});
+
+test('長すぎる画像URLは、予約のときに断る', async () => {
+  const s = setup();
+  assert.match(await (await s.reply('', { image: `https://example.com/${'a'.repeat(2000)}`, at: '2026-12-22T12:00' })).text(), /送信できませんでした。.*https/);
+  assert.equal(s.q('SELECT * FROM scheduled_messages').length, 0);
 });
 
 test('壊れた添付の予約があっても、画面は開けて取り消せる。時刻が来たら失敗にして、ほかの予約は送る', async () => {
