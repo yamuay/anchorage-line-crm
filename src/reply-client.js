@@ -37,14 +37,15 @@ function drawMedia() {
   media.forEach((b, i) => box.append(el('div', {}, [thumb(b), btn('外す', () => { media.splice(i, 1); drawMedia(); }, { className: 'sub' })])));
   form.media.value = media.length ? JSON.stringify(media) : '';
   files.disabled = busy > 0 || media.length >= C.max;
+  form.image.readOnly = busy > 0; // 数を確かめたあとに、URL を足せないようにする
 }
 files.onchange = async () => {
   const list = [...files.files], state = (t) => { $('state').textContent = t; };
   if (!list.length) return;
-  busy++; files.disabled = true; say('');
-  const added = [];
+  busy++; say('');
+  const added = [], room = count() + list.length <= C.max; drawMedia();
   try {
-    if (count() + list.length > C.max) throw new Error(LIMIT);
+    if (!room) throw new Error(LIMIT);
     for (const f of list) {
       const video = f.type.startsWith('video/'), b = { type: video ? 'video' : 'image', url: '' };
       try { await (video ? upVideo : upImage)(b, f, state); } catch (e) {
@@ -63,7 +64,8 @@ form.addEventListener('submit', (e) => {
   if (count() > C.max) return stop(LIMIT);
   sending = true;
 });
-addEventListener('pageshow', () => { sending = false; });
+// 送ったあとに「戻る」で前の画面が出たら、開き直す（送った内容をもう一度送らないように）
+addEventListener('pageshow', (e) => { if (e.persisted && sending) location.replace(form.action.replace(/\/reply$/, '')); sending = false; });
 addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });
 drawMedia();
 `;

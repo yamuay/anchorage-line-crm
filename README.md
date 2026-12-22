@@ -46,7 +46,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
    npx wrangler secret put ADMIN_PASSWORD
    ```
-3. `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
+3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
@@ -57,17 +57,18 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 
 ### 返信・予約送信の添付（STEP-014、migration 0012）を反映する・戻すとき
 どちらも本番への操作なので、流す前に持ち主に確認します。
-- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間の予約の受け付けが失敗します。
+- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間の予約の受け付けが、本文だけの予約も失敗します。deploy の前に、次で `media` が1行出ることを確かめます（流せたか分からないときも、これで確かめてから、出ないときだけもう一度流します）。
+  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT name FROM pragma_table_info('scheduled_messages') WHERE name='media'"`
 - **前の版に戻す**：増えた列はそのままで動きますが、前の版は予約の添付を扱えません（本文だけが届くか、何も届かずに「送信済み」になります）。次の順で戻します。
   1. 添付のある予約の、新しい受け付けを止める（添付の無い予約と、今すぐの返信は、そのまま使える）
-     `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_media BEFORE INSERT ON scheduled_messages WHEN NEW.media IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER IF NOT EXISTS stop_media BEFORE INSERT ON scheduled_messages WHEN NEW.media IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
   2. 残っている、添付のある予約を確かめる
-     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at, text FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL ORDER BY send_at"`
-     - `waiting` は、友だちの画面で取り消す。画面に出ないときは、番号を入れて
-       `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting'"`
-     - `sending` は送っている途中。前の版は `sending` の行を送らないので、残っていても戻してよい（15分たっても `sending` のままなら、届いたか分からないので、相手に確かめる）
-  3. 2 の一覧をもう一度出して、`waiting` が無いことを確かめてから、前の版を deploy する
-  4. もう一度この版を出すときは、先に `DROP TRIGGER stop_media` を同じ方法で流す
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, status, send_at FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL ORDER BY send_at"`
+     - `waiting` は、番号を入れて取り消す（友だちの画面からでもよい）
+       `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting' AND media IS NOT NULL RETURNING id"`（番号が1つ返れば、取り消せている）
+     - `sending` は送っている途中。前の版は `sending` の行を送らないので、残っていても戻してよい。番号を控えておき、15分たっても `sending` のままなら、届いたか分からないので、送り直す前に相手に確かめる
+  3. 2 の一覧をもう一度出して、`waiting` が無いことを確かめてから、前の版を deploy する。開いたままの返信の画面から送ると「ページが見つかりません」と出て、何も送られない（画面を開き直せば使える）
+  4. もう一度この版を出すときは、上の「反映」の確かめ（`media` があること）をしてから deploy し、新しい版に切り替わったあとで `DROP TRIGGER IF EXISTS stop_media` を同じ方法で流す
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

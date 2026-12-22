@@ -116,7 +116,8 @@ export async function handleAdmin(req, env, engine, line) {
   }
 
   // ---- 友だち詳細と操作 ----
-  const um = p.match(/^\/admin\/user\/([\w-]+)$/);
+  // 返信は /reply に送る。前の版にはこの行き先が無いので、開いたままの画面から送っても、添付を落とさずに 404 で断る
+  const um = p.match(/^\/admin\/user\/([\w-]+)(?:\/reply)?$/);
   if (um) {
     const id = um[1];
     let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
@@ -197,7 +198,7 @@ export async function handleAdmin(req, env, engine, line) {
       <h3 id="talk">トーク</h3>
       <div class="talk">${talk.older ? `<p><a href="?before=${talk.older}#talk">↑ 古い履歴を見る</a></p>` : ''}${talk.list.map(bubble).join('') || 'まだトークはありません。'}${before ? `<p><a href="/admin/user/${esc(id)}#talk">↓ 最新に戻る</a></p>` : ''}</div>
       ${before ? '' : '<script>{const t=document.querySelector(".talk");t.scrollTop=t.scrollHeight}</script>'}
-      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `${REPLY_CSS}<form method="post" id="reply" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="reply"><input type="hidden" name="media">
+      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `${REPLY_CSS}<form method="post" id="reply" autocomplete="off" action="/admin/user/${esc(id)}/reply"><input type="hidden" name="op" value="reply"><input type="hidden" name="media">
         ${templates.length ? `<p>定型文 <select onchange="const t=this.form.text;t.setRangeText(this.value,t.selectionStart,t.selectionEnd,'end');this.selectedIndex=0;t.focus()"><option value="">選ぶと本文に入ります</option>${templates.map((t) => `<option value="${esc(t.body)}">${esc(t.title)}</option>`).join('')}</select></p>` : ''}
         <textarea name="text" maxlength="4500" placeholder="返信を入力">${esc(draft.text)}</textarea>
         <p><label>画像・動画を添付（合わせて${MAX_MEDIA}つまで） <input type="file" id="files" accept="image/jpeg,image/png,video/mp4" multiple></label> <span class="small" id="state"></span></p>
