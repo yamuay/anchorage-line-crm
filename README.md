@@ -46,7 +46,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
    npx wrangler secret put ADMIN_PASSWORD
    ```
-3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
+3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。0012 は、下の「返信・予約送信の添付」の順で行う。それから `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
@@ -61,12 +61,10 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
   1. **必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流す。逆にすると、その間の予約の受け付けが、本文だけの予約も失敗する
   2. 次で `media` が1行出ることを確かめる（流せたか分からないときも、これで確かめ、出ないときだけもう一度流す）
      `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT name FROM pragma_table_info('scheduled_messages') WHERE name='media'"`
-  3. 添付を止めたまま `npx wrangler deploy --var REPLY_MEDIA:off`。友だちの画面に「画像・動画の添付は、いま止めています」と出るのを確かめ、**そこから20分待つ**（前の版の定期実行は1回最大15分動く。前の版が添付のある予約を取ると、添付が落ちるため）
-  4. `npm run deploy`（添付が使えるようになる）
-- **添付に問題が出たとき**：**前の版には戻さず**、`wrangler.toml` の `REPLY_MEDIA` を `"off"` にして deploy する（急ぐときは `npx wrangler deploy --var REPLY_MEDIA:off`。次の deploy で元に戻らないように、`wrangler.toml` も続けて直す）。新しい添付だけが止まり、本文の返信と予約は使える。予約ずみの添付は、そのまま時刻に送られるので、取り消しや手での送り直しは要らない。直した版を出してから `"on"` に戻す
-- **この版より前に戻してよい条件**：前の版は予約の添付を扱えない（本文だけが届くか、何も届かずに「送信済み」になる）。どうしても戻すときは、上のように添付を止め、画面に「いま止めています」と出るのを確かめてから、次が `0` になるまで（添付のある予約が、時刻どおりに送り終わるまで）待つ。待てないときは、戻さずに、この版を直して出す
-  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT COUNT(*) AS n FROM scheduled_messages WHERE status='waiting' AND media IS NOT NULL"`
-  - 戻したあと、開いたままの返信の画面から送ると「ページが見つかりません」と出て、何も送られない（画面を開き直せば使える）
+  3. `npm run deploy`（`wrangler.toml` の `REPLY_MEDIA` は `"off"` なので、添付は止まったまま）。友だちの画面に「画像・動画の添付は、いま止めています」と出ることと、Cloudflare の画面の Deployments で、この版だけが 100% で動いていることを確かめ、**そこから20分待つ**（前の版の定期実行は1回最大15分動く。前の版が添付のある予約を取ると、添付が落ちるため）
+  4. 使えるようにする：`npx wrangler deploy --var REPLY_MEDIA:on`。続けて、`wrangler.toml` を `"on"` にする PR を出す（それまでに普通に deploy すると、止まった状態に戻る）
+- **添付に問題が出たとき**：**前の版には戻さず**、`npx wrangler deploy --var REPLY_MEDIA:off` で添付を止め、`wrangler.toml` も `"off"` にする。端末から選ぶ新しい添付だけが止まり、本文の返信と予約、画像の URL 指定は使える。予約ずみの添付は、そのまま時刻に送られるので、取り消しや手での送り直しは要らない。直した版を出し、確かめてから `"on"` に戻す
+- **この版より前には戻さない**：前の版は予約の添付を扱えない（本文だけが届くか、何も届かずに「送信済み」になる）。一度でも `on` にしたら、前の版には戻さず、この版を直して出す。まだ一度も `on` にしていない間（反映の 3 まで）は、添付のある予約が無いので、前の版に戻してよい（足した列はそのままでよい）
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

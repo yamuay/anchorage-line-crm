@@ -13,7 +13,7 @@ const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview:
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
 function setup() {
   const s = { now: T0, calls: [] };
-  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
+  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', REPLY_MEDIA: 'on', __sleep: false };
   const line = { push: async (to, m) => { if (s.fail) throw new Error('LINE 400'); s.calls.push({ to, m }); } };
   env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
   s.q = (x) => env.DB.raw.prepare(x).all();
@@ -119,11 +119,16 @@ test('REPLY_MEDIA=off：新しい添付だけを止める。予約ずみの添�
   assert.deepEqual(s.calls.map((c) => c.m.map((m) => m.type)), [['text'], ['text', 'image'], ['text']]);
 });
 
-test('README の、前に戻してよいかを確かめる SQL は、添付のある送信待ちの予約だけを数える', async () => {
-  const s = setup(), at = '2026-12-22T12:00', sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(SELECT COUNT[^"]+)"/)[1];
-  await s.reply('', { text: 'a', at }); assert.equal(s.q(sql)[0].n, 0);
-  await s.reply([IMG], { at }); assert.equal(s.q(sql)[0].n, 1);
-  s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine); assert.equal(s.q(sql)[0].n, 0);
+test('REPLY_MEDIA の指定が無い・初期値のままなら、添付は止まっている', async () => {
+  assert.match(readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8'), /^REPLY_MEDIA = "off"$/m);
+  const s = setup(); delete s.engine.env.REPLY_MEDIA;
+  assert.match(await (await s.reply([IMG])).text(), /いま止めています/); assert.equal(s.calls.length, 0);
+});
+
+test('古い履歴を見ながらの操作は、その位置のまま。変な値は行き先に入れない', async () => {
+  const s = setup(), get = async (q) => (await handleAdmin(new Request(`https://crm.example/admin/user/U1${q}`, { headers: { authorization: `Basic ${btoa('a:w')}` } }), s.engine.env, s.engine, s.engine.line)).text();
+  assert.match(await get('?before=5.1'), /action="\/admin\/user\/U1\?before=5\.1"><input type="hidden" name="op" value="note"/);
+  assert.match(await get('?before=%22x'), /action="\/admin\/user\/U1"><input type="hidden" name="op" value="note"/);
 });
 
 test('返信の画面は、前の版に無い行き先（/reply）に送る。送れなかったあとの画面でも、ほかの操作とリンクは友だちの画面に向く', async () => {

@@ -123,8 +123,8 @@ export async function handleAdmin(req, env, engine, line) {
     if (um[2] && !(req.method === 'POST' && form.op === 'reply')) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}` } });
     let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
     let draft = {};
-    // REPLY_MEDIA=off：新しい添付だけを止める（予約ずみの添付は、そのまま時刻に送る）
-    const mediaOff = env.REPLY_MEDIA === 'off';
+    // 新しい添付は REPLY_MEDIA=on のときだけ受け付ける。止めても、予約ずみの添付は、そのまま時刻に送る
+    const mediaOff = env.REPLY_MEDIA !== 'on';
     if (req.method === 'POST' && form.op === 'reply') {
       const target = await engine.getUser(id);
       const text = (form.text || '').trim(), image = (form.image || '').trim();
@@ -135,7 +135,7 @@ export async function handleAdmin(req, env, engine, line) {
       if (!target) flash = '';
       else if (target.blocked) flash = 'ブロックされているため送信できません。';
       else if (mediaError) flash = mediaError;
-      else if (mediaOff && media.length) flash = '画像・動画の添付は、いま止めています。何も送っていません。';
+      else if (mediaOff && media.length) flash = '画像・動画の添付は、いま止めています。何も送っていません。添付は外したので、本文だけでよければ、もう一度「返信する」を押してください。';
       else if (!text && !image && !media.length) flash = '本文を入れるか、画像・動画を選んでください。';
       else if (media.length + (image ? 1 : 0) > MAX_MEDIA) flash = `画像・動画は、画像URLも合わせて${MAX_MEDIA}つまでです。`;
       else if (image && !/^https:\/\/\S+$/.test(image)) flash = '画像URLは https:// で始まるものを入れてください。';
@@ -193,12 +193,14 @@ export async function handleAdmin(req, env, engine, line) {
     const coupons = (await db.prepare('SELECT * FROM coupons WHERE user_id=? ORDER BY issued_at DESC LIMIT 20').bind(id).all()).results;
     const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
     const scenarios = await engine.scenarios();
+    // 送れなかったあと（/reply）でも、ほかの操作は友だちの画面に送る。古い履歴を見ているときは、その位置のまま
+    const here = `/admin/user/${esc(id)}${/^\d+\.\d+$/.test(before || '') ? `?before=${before}` : ''}`;
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
       ${flash ? `<p class="flash">${esc(flash)}</p>` : ''}
       <h2>${esc(u.display_name || '(名前なし)')}</h2>
       <div class="card">友だち追加：${fmt(u.followed_at)} ／ ${u.blocked ? 'ブロック中' : '友だち'} ／ 店舗：${esc(STORES[u.store]?.name || '-')} ／ ${u.member ? 'メンバー' : '見込み客'} ／ メニュー：${esc(u.rich_menu || '-')}<br>
-        タグ：${tags.map((t) => `<form method="post" action="/admin/user/${esc(id)}" style="display:inline"><input type="hidden" name="op" value="tag_remove"><input type="hidden" name="tag" value="${esc(t)}"><span class="tag">${esc(t)} <button class="sub" style="padding:0 4px">×</button></span></form>`).join('') || 'なし'}</div>
+        タグ：${tags.map((t) => `<form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="tag_remove"><input type="hidden" name="tag" value="${esc(t)}"><span class="tag">${esc(t)} <button class="sub" style="padding:0 4px">×</button></span></form>`).join('') || 'なし'}</div>
       <h3 id="talk">トーク</h3>
       <div class="talk">${talk.older ? `<p><a href="/admin/user/${esc(id)}?before=${talk.older}#talk">↑ 古い履歴を見る</a></p>` : ''}${talk.list.map(bubble).join('') || 'まだトークはありません。'}${before ? `<p><a href="/admin/user/${esc(id)}#talk">↓ 最新に戻る</a></p>` : ''}</div>
       ${before ? '' : '<script>{const t=document.querySelector(".talk");t.scrollTop=t.scrollHeight}</script>'}
@@ -211,28 +213,28 @@ export async function handleAdmin(req, env, engine, line) {
         <details${draft.image ? ' open' : ''}><summary class="small">画像をURLで指定する</summary><p>画像URL（https）<input name="image" size="40" value="${esc(draft.image)}"></p></details><p>送信日時（空なら今すぐ） <input type="datetime-local" name="at" value="${esc(draft.at)}"></p><button>返信する</button>
         <p class="small">返信は、LINE公式アカウントの月間メッセージ通数に数えられます（1回につき1通）。予約は5分おきに確かめて送るため、最大5分ほど遅れます。</p></form>
         <script type="application/json" id="cfg">${json({ media: (!mediaOff && draft.media) || [], max: MAX_MEDIA, map: {} })}</script><script>${REPLY_CLIENT}</script>`}
-        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media, b.image)].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" action="/admin/user/${esc(id)}" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
+        ${booked.map((b) => `<p class="small">${{ waiting: '予約中', sending: '送信中', error: '送信失敗' }[b.status]}：${fmt(b.send_at)} ${esc([(b.text || '').slice(0, 60), ...mediaLabels(b.media, b.image)].filter(Boolean).join(' '))} ${esc(b.error || '')}${b.status === 'waiting' ? ` <form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="unschedule"><input type="hidden" name="id" value="${b.id}"><button class="sub">取消</button></form>` : ''}</p>`).join('')}</div>
       <div class="card" id="coupons"><b>クーポン</b>
         ${coupons.length ? `<table><tr><th>種類</th><th>発行</th><th>期限</th><th>状態</th></tr>${coupons.map((c) => {
           const now = engine.now();
-          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" action="/admin/user/${esc(id)}" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button>使用済みにする</button></form>`;
+          const state = c.used_at ? `使用済み（${fmt(c.used_at)}）` : c.expires_at <= now ? '期限切れ' : `未使用 <form method="post" action="${here}" style="display:inline" onsubmit="return confirm('使用済みにしますか？')"><input type="hidden" name="op" value="coupon_use"><input type="hidden" name="token" value="${esc(c.token)}"><button>使用済みにする</button></form>`;
           return `<tr><td><a href="/c/${esc(c.token)}" target="_blank" rel="noreferrer">${esc(COUPONS[c.kind]?.title || c.kind)}</a></td><td>${fmt(c.issued_at)}</td><td>${fmt(c.expires_at)}</td><td>${state}</td></tr>`;
         }).join('')}</table>` : '<p class="small">まだ発行していません。</p>'}</div>
       <div class="card"><b>入会完了（アンカレ・ラウンジ登録後に押す）</b><br>
-        ${Object.entries(STORES).map(([k, s]) => `<form method="post" action="/admin/user/${esc(id)}" style="display:inline"><input type="hidden" name="op" value="join_done"><input type="hidden" name="store" value="${k}"><button>${esc(s.name)}</button></form>`).join(' ')}</div>
+        ${Object.entries(STORES).map(([k, s]) => `<form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="join_done"><input type="hidden" name="store" value="${k}"><button>${esc(s.name)}</button></form>`).join(' ')}</div>
       <div class="card">
-        <form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="start">シナリオ登録 <select name="scenario">${opt(Object.fromEntries(Object.entries(scenarios).filter(([, s]) => s.enabled)), (k, v) => `${k}: ${v.name}`)}</select> <button>登録</button></form><br>
-        <form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="menu">メニュー切替 <select name="menu">${opt(RICH_MENUS, (k) => k)}</select> <button>切替</button></form><br>
-        <form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="tag_add">タグ追加 <input name="tag"> <button>追加</button></form><br>
-        <form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="note">メモ <input name="note" value="${esc(u.note || '')}" size="40"> <button>保存</button></form>
+        <form method="post" action="${here}"><input type="hidden" name="op" value="start">シナリオ登録 <select name="scenario">${opt(Object.fromEntries(Object.entries(scenarios).filter(([, s]) => s.enabled)), (k, v) => `${k}: ${v.name}`)}</select> <button>登録</button></form><br>
+        <form method="post" action="${here}"><input type="hidden" name="op" value="menu">メニュー切替 <select name="menu">${opt(RICH_MENUS, (k) => k)}</select> <button>切替</button></form><br>
+        <form method="post" action="${here}"><input type="hidden" name="op" value="tag_add">タグ追加 <input name="tag"> <button>追加</button></form><br>
+        <form method="post" action="${here}"><input type="hidden" name="op" value="note">メモ <input name="note" value="${esc(u.note || '')}" size="40"> <button>保存</button></form>
       </div>
       ${me.role !== 'owner' ? '' : `<div class="card"><b>新着通知（スタッフ用）：${u.notify ? 'オン' : 'オフ'}</b>
         <p class="small">オンにすると、お客様からメッセージが届いたときに、この人のLINEへ通知します。通知1回につき月間メッセージ通数を1通使います。同じお客様については、未読の間は30分に1回までです。</p>
-        <form method="post" action="/admin/user/${esc(id)}" style="display:inline"><input type="hidden" name="op" value="notify"><input type="hidden" name="on" value="${u.notify ? 0 : 1}"><button${u.notify ? ' class="sub"' : ''}>${u.notify ? '通知をやめる' : '新着通知を受け取る'}</button></form>
-        ${u.notify ? `<form method="post" action="/admin/user/${esc(id)}" style="display:inline"><input type="hidden" name="op" value="notify_test"><button>テスト通知を送る（1通）</button></form>` : ''}</div>`}
+        <form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="notify"><input type="hidden" name="on" value="${u.notify ? 0 : 1}"><button${u.notify ? ' class="sub"' : ''}>${u.notify ? '通知をやめる' : '新着通知を受け取る'}</button></form>
+        ${u.notify ? `<form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="notify_test"><button>テスト通知を送る（1通）</button></form>` : ''}</div>`}
       <h3>シナリオ</h3><table><tr><th>シナリオ</th><th>進行</th><th>次の送信</th><th>状態</th><th></th></tr>
         ${enr.map((e) => `<tr><td>${esc(e.scenario)}: ${esc(scenarios[e.scenario]?.name || '（削除済み）')}</td><td>${e.step}/${scenarios[e.scenario]?.steps.length ?? '?'}</td><td>${e.status === 'active' ? fmt(e.next_at) : ''}</td><td>${esc(e.status)}${e.status === 'active' && scenarios[e.scenario]?.enabled === false ? '（シナリオ停止中）' : ''}</td>
-        <td>${e.status === 'active' ? `<form method="post" action="/admin/user/${esc(id)}"><input type="hidden" name="op" value="stop"><input type="hidden" name="scenario" value="${esc(e.scenario)}"><button class="sub">停止</button></form>` : ''}</td></tr>`).join('')}</table>
+        <td>${e.status === 'active' ? `<form method="post" action="${here}"><input type="hidden" name="op" value="stop"><input type="hidden" name="scenario" value="${esc(e.scenario)}"><button class="sub">停止</button></form>` : ''}</td></tr>`).join('')}</table>
       <h3>履歴</h3><table>${ev.map((e) => `<tr><td>${fmt(e.at)}</td><td>${esc(e.kind)}</td><td>${esc(e.detail)}</td></tr>`).join('')}</table>`);
   }
 
