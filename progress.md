@@ -9,7 +9,7 @@
 
 - **変えるもの**: 友だちの画面の返信と予約送信に、画像（JPEG・PNG）と動画（MP4）を、画像 URL も合わせて 4 つまで添付できる。本文と添付は 1 回の push にまとめる（1 通分）
 - **変えないもの**: 送り方（今すぐの返信はその場で 1 回、予約は 5 分おきの定期実行で 5 件ずつ）、定期実行、一斉配信、シナリオ、Webhook。二重押し・途中で止まった予約などの前からある問題は直さない（STEP-013）
-- **変更ファイル**: `src/reply-client.js`（新規。添付の確認と、画面で動く部分）、`src/admin.js`、`src/engine.js`、`wrangler.toml`（`REPLY_MEDIA`）、`migrations/0012_reply_media.sql`（`scheduled_messages.media`）、`test/reply-media.test.js`（新規）、`test/fakedb.js`、`README.md`、`feature_list.json`、`progress.md`
+- **変更ファイル**: `src/reply-client.js`（新規。添付の確認と、画面で動く部分）、`src/admin.js`、`src/engine.js`、`migrations/0012_reply_media.sql`（`scheduled_messages.media` と `flags`）、`test/reply-media.test.js`（新規）、`test/fakedb.js`、`README.md`、`feature_list.json`、`progress.md`
 - **PR 28 のレビューから取り込んだこと**: 壊れた添付の予約があっても画面を開ける・ほかの予約は送る。名前などを差し込んだあとの長さ（5000 文字）を送る前に確かめる。反映と戻しの手順。選んだファイルが URL で見られることを画面に書く
 - **自分の解釈で決めたこと**: (1) 予約送信にも添付できる (2) 画像の URL 指定は残し、折りたたんだ (3) スタッフも添付できる (4) 動画は MP4 だけ（一斉配信と同じ。iPhone の MOV は断る）
 - **Codex 呼び出し**: STEP-014-A1（1/5、`ea9b4cf`、パッチ SHA-256 `c24f2582bd3135ad07d349ded422d8005a6501d18cda0a8598c37630f332f388`）FAIL（P1 2・P2 8。うちこの PR で入ったものは P1 1・P2 4）。要約は `review_feedback/STEP-014_A1_summary.md`
@@ -23,8 +23,10 @@
 - **Codex 呼び出し**: STEP-014-A5（5/5、`75e76db`、パッチ SHA-256 `9dfede56fc6e741fa9bce7b77dd2ba651cca7671430773d13d598db7d58bf4ac`）この PR の P0/P1：FAIL（P1 2・P2 6）。main からあるもの：P1 2・P2 5。要約は `review_feedback/STEP-014_A5_summary.md`。**上限の 5 回を使い切ったので、マージせずに止めた**
 - **A5 のあとの修正**（Codex は見ていない）: `REPLY_MEDIA` の初期値を `off` にし、使えるようにするのは、前の版の定期実行が終わったのを確かめたあとの別の deploy にした。一度使えるようにしたら前の版には戻さない（直して出す）と決めた。古い履歴を見ながらの操作で、その位置を保つ
 - **持ち主の決定**: Ryota 2026-12-22 決定カード「PR 29のレビューが上限5回に達しました。追加して仕上げてよいですか？」で「2回追加して仕上げる」（前からある問題 2 件は別の作業に回し、この PR の重要な指摘が消えたらマージする）を選択。レビューは合わせて 7 回まで。main からある P1 2 件は、予約の詰まり＝STEP-013、テスト用の環境が本番と分かれていない＝STEP-015 に残す
-- **PASS**: `npm test` 115 件（Linux、Node 22、A5 の修正のあと）。`origin/main` のコードに新しい画面の送り先で送ると、今すぐ・予約とも 404 で、送信も保存もしないことを確かめた。ヘッドレスの Chromium で、LINE と R2 を偽物にして、画像 2 枚と 9MB の動画の添付・外す・送信・予約、MOV・5 つ・画像 URL と合わせて 5 つ・一部だけ失敗・空・アップロード中の送信を断ることを確かめた（中身の無い MP4 なので、表紙の自動作成と再生は確かめていない）
-- **NOT RUN**: A5 の修正の Codex レビュー、実際の LINE での受信、iPhone・Android の実機、Windows での `npm test`、本番 D1 での migration と戻し
+- **Codex 呼び出し**: STEP-014-A6（6/7、`ddce806`、パッチ SHA-256 `0e2dd95b9c1eb2b83dcddac8242cd211129e88dbacff11203028bb68dcb09710`）この PR の P0/P1：FAIL（P1 2・P2 7）。main からあるもの：P1 2・P2 5。要約は `review_feedback/STEP-014_A6_summary.md`
+- **A6 のあとの修正**: 添付の入り切りを、`wrangler.toml` の `REPLY_MEDIA` からデータベース（`flags` の `reply_media`。行が無い・読めないときは止める）に移した。deploy や版の URL では変わらず、止める・使えるようにするのは SQL 1 行ずつ。添付の無い予約は `media` の列に触れない（migration の前でも予約できる）。断られた返信でも、見ていた古い履歴の位置を保つ
+- **PASS**: `npm test` 115 件（Linux、Node 22、A6 の修正のあと）。`origin/main` のコードに新しい画面の送り先で送ると、今すぐ・予約とも 404 で、送信も保存もしないことを確かめた。ヘッドレスの Chromium で、LINE と R2 を偽物にして、画像 2 枚と 9MB の動画の添付・外す・送信・予約、MOV・5 つ・画像 URL と合わせて 5 つ・一部だけ失敗・空・アップロード中の送信を断ることを確かめた（中身の無い MP4 なので、表紙の自動作成と再生は確かめていない）
+- **NOT RUN**: A6 の修正の Codex レビュー（STEP-014-A7、最後の 1 回）、実際の LINE での受信、iPhone・Android の実機、Windows での `npm test`、本番 D1 での migration と戻し
 - **人が確かめる項目**: (1) テスト用アカウントの自分あてに、画像と動画を送って、LINE で開けること (2) 予約でも届くこと
 
 ## STEP-003 A9 の軽い指摘（P2）を直す — Claude 2026-12-21

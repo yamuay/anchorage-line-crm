@@ -120,11 +120,13 @@ export async function handleAdmin(req, env, engine, line) {
   const um = p.match(/^\/admin\/user\/([\w-]+)(\/reply)?$/);
   if (um) {
     const id = um[1];
-    if (um[2] && !(req.method === 'POST' && form.op === 'reply')) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}` } });
+    if (um[2] && !(req.method === 'POST' && form.op === 'reply')) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}${url.search}` } });
     let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
     let draft = {};
-    // 新しい添付は REPLY_MEDIA=on のときだけ受け付ける。止めても、予約ずみの添付は、そのまま時刻に送る
-    const mediaOff = env.REPLY_MEDIA !== 'on';
+    // 新しい添付は、データベースの入り切り（flags の reply_media）が on のときだけ受け付ける。読めないときも止める
+    // deploy や版では変わらない。止めても、予約ずみの添付は、そのまま時刻に送る
+    let mediaOff = true;
+    try { mediaOff = (await db.prepare("SELECT value FROM flags WHERE name='reply_media'").first())?.value !== 'on'; } catch (e) { console.error('reply_media', e?.name); }
     if (req.method === 'POST' && form.op === 'reply') {
       const target = await engine.getUser(id);
       const text = (form.text || '').trim(), image = (form.image || '').trim();
@@ -135,14 +137,17 @@ export async function handleAdmin(req, env, engine, line) {
       if (!target) flash = '';
       else if (target.blocked) flash = 'ブロックされているため送信できません。';
       else if (mediaError) flash = mediaError;
-      else if (mediaOff && media.length) flash = '画像・動画の添付は、いま止めています。何も送っていません。添付は外したので、本文だけでよければ、もう一度「返信する」を押してください。';
+      else if (mediaOff && media.length) flash = '画像・動画の添付は、いま止めています。何も送っていません。添付だけを外しました。残っている本文・画像URL・送信日時でよければ、もう一度「返信する」を押してください。';
       else if (!text && !image && !media.length) flash = '本文を入れるか、画像・動画を選んでください。';
       else if (media.length + (image ? 1 : 0) > MAX_MEDIA) flash = `画像・動画は、画像URLも合わせて${MAX_MEDIA}つまでです。`;
       else if (image && !/^https:\/\/\S+$/.test(image)) flash = '画像URLは https:// で始まるものを入れてください。';
       else {
         try {
           if (form.at) {
-            await db.prepare('INSERT INTO scheduled_messages (user_id,text,image,media,send_at,by_name,created_at) VALUES (?,?,?,?,?,?,?)').bind(id, text, image, media.length ? JSON.stringify(media) : null, checkSendAt(form.at, engine.now()), me.name, engine.now()).run();
+            // 添付の無い予約は、media の列に触れない（migration 0012 の前でも、これまでどおり予約できる）
+            const cols = ['user_id', 'text', 'image', 'send_at', 'by_name', 'created_at'], vals = [id, text, image, checkSendAt(form.at, engine.now()), me.name, engine.now()];
+            if (media.length) { cols.push('media'); vals.push(JSON.stringify(media)); }
+            await db.prepare(`INSERT INTO scheduled_messages (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).bind(...vals).run();
             await engine.log(id, 'admin', `予約 ${form.at} (${me.name})`);
             return new Response(null, { status: 303, headers: { location: `/admin/user/${id}?scheduled=1` } });
           }
@@ -194,7 +199,7 @@ export async function handleAdmin(req, env, engine, line) {
     const booked = (await db.prepare("SELECT * FROM scheduled_messages WHERE user_id=? AND status IN ('waiting','error','sending') ORDER BY id DESC LIMIT 10").bind(id).all()).results;
     const scenarios = await engine.scenarios();
     // 送れなかったあと（/reply）でも、ほかの操作は友だちの画面に送る。古い履歴を見ているときは、その位置のまま
-    const here = `/admin/user/${esc(id)}${/^\d+\.\d+$/.test(before || '') ? `?before=${before}` : ''}`;
+    const at = /^\d+\.\d+$/.test(before || '') ? `?before=${before}` : '', here = `/admin/user/${esc(id)}${at}`;
     const opt = (obj, label) => Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(label(k, v))}</option>`).join('');
     return html(u.display_name || id, `
       ${flash ? `<p class="flash">${esc(flash)}</p>` : ''}
@@ -204,7 +209,7 @@ export async function handleAdmin(req, env, engine, line) {
       <h3 id="talk">トーク</h3>
       <div class="talk">${talk.older ? `<p><a href="/admin/user/${esc(id)}?before=${talk.older}#talk">↑ 古い履歴を見る</a></p>` : ''}${talk.list.map(bubble).join('') || 'まだトークはありません。'}${before ? `<p><a href="/admin/user/${esc(id)}#talk">↓ 最新に戻る</a></p>` : ''}</div>
       ${before ? '' : '<script>{const t=document.querySelector(".talk");t.scrollTop=t.scrollHeight}</script>'}
-      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `${REPLY_CSS}<form method="post" id="reply" autocomplete="off" action="/admin/user/${esc(id)}/reply"><input type="hidden" name="op" value="reply"><input type="hidden" name="media">
+      <div class="card">${u.blocked ? 'ブロックされているため返信できません。' : `${REPLY_CSS}<form method="post" id="reply" autocomplete="off" action="/admin/user/${esc(id)}/reply${at}"><input type="hidden" name="op" value="reply"><input type="hidden" name="media">
         ${templates.length ? `<p>定型文 <select onchange="const t=this.form.text;t.setRangeText(this.value,t.selectionStart,t.selectionEnd,'end');this.selectedIndex=0;t.focus()"><option value="">選ぶと本文に入ります</option>${templates.map((t) => `<option value="${esc(t.body)}">${esc(t.title)}</option>`).join('')}</select></p>` : ''}
         <textarea name="text" maxlength="4500" placeholder="返信を入力">${esc(draft.text)}</textarea>
         ${mediaOff ? '<p class="small">画像・動画の添付は、いま止めています。</p>' : ''}<div${mediaOff ? ' hidden' : ''}><p><label>画像・動画を添付（合わせて${MAX_MEDIA}つまで） <input type="file" id="files" accept="image/jpeg,image/png,video/mp4" multiple></label> <span class="small" id="state"></span></p>

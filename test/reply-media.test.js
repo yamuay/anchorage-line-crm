@@ -13,11 +13,15 @@ const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview:
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
 function setup() {
   const s = { now: T0, calls: [] };
-  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', REPLY_MEDIA: 'on', __sleep: false };
+  const env = { DB: fakeD1(), ADMIN_PASSWORD: 'w', PUBLIC_URL: 'https://crm.example', __sleep: false };
   const line = { push: async (to, m) => { if (s.fail) throw new Error('LINE 400'); s.calls.push({ to, m }); } };
   env.DB.raw.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U1','A',0,1)");
   s.q = (x) => env.DB.raw.prepare(x).all();
   s.exec = (x) => env.DB.raw.exec(x);
+  // README の、使えるようにする・止める SQL を、そのまま流す
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  s.media = (v) => s.exec(readme.match(new RegExp(`"(INSERT INTO flags [^"]*'${v}'\\) [^"]+)"`))[1]);
+  s.media('on');
   s.engine = new Engine(env, line, () => s.now);
   s.reply = (media, extra = {}) => handleAdmin(new Request(`https://crm.example/admin/user/U1${(extra.op || 'reply') === 'reply' ? '/reply' : ''}`, { method: 'POST', headers: { authorization: `Basic ${btoa('a:w')}` },
     body: new URLSearchParams({ op: 'reply', text: '', media: typeof media === 'string' ? media : JSON.stringify(media), ...extra }) }), env, s.engine, line);
@@ -109,9 +113,9 @@ test('添付のある予約を取り消すと、送らない', async () => {
   assert.equal(s.calls.length, 0); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'cancelled');
 });
 
-test('REPLY_MEDIA=off：新しい添付だけを止める。予約ずみの添付は時刻に送り、本文だけの返信と予約は使える', async () => {
+test('README の SQL で添付を止めると、新しい添付だけを止める。予約ずみの添付は時刻に送り、本文だけの返信と予約は使える', async () => {
   const s = setup(), at = '2026-12-22T12:00'; await s.reply([IMG], { text: '前に予約', at });
-  s.engine.env.REPLY_MEDIA = 'off';
+  s.media('off');
   for (const extra of [{}, { at }]) { const body = await (await s.reply([IMG], { text: 'x', ...extra })).text(); assert.match(body, /class="flash">画像・動画の添付は、いま止めています。何も送っていません/); assert.match(body, /"media":\[\]/); assert.match(body, /<div hidden><p><label>画像・動画を添付/); }
   assert.equal(s.calls.length, 0); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
   assert.equal((await s.reply('', { text: 'a' })).status, 303); assert.equal((await s.reply('', { text: 'b', at })).status, 303);
@@ -119,15 +123,22 @@ test('REPLY_MEDIA=off：新しい添付だけを止める。予約ずみの添�
   assert.deepEqual(s.calls.map((c) => c.m.map((m) => m.type)), [['text'], ['text', 'image'], ['text']]);
 });
 
-test('REPLY_MEDIA の指定が無い・初期値のままなら、添付は止まっている', async () => {
-  assert.match(readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8'), /^REPLY_MEDIA = "off"$/m);
-  const s = setup(); delete s.engine.env.REPLY_MEDIA;
-  assert.match(await (await s.reply([IMG])).text(), /いま止めています/); assert.equal(s.calls.length, 0);
+test('反映の直後（入り切りの行が無い）や、migration の前は、添付は止まり、本文の返信と予約は使える', async () => {
+  const at = '2026-12-22T12:00';
+  for (const sql of ['DELETE FROM flags', 'DROP TABLE flags; ALTER TABLE scheduled_messages DROP COLUMN media']) {
+    const s = setup(); s.exec(sql);
+    assert.match(await (await s.reply([IMG], { at })).text(), /いま止めています/); assert.equal(s.calls.length, 0);
+    assert.equal((await s.reply('', { text: 'a' })).status, 303); assert.equal((await s.reply('', { text: 'b', at })).status, 303);
+    s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine); assert.deepEqual(s.calls.map((c) => c.m[0].text), ['a', 'b']);
+  }
+  const sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(SELECT name FROM pragma_table_info[^"]+)"/)[1];
+  assert.deepEqual(setup().q(sql).map((r) => r.name), ['media', 'flags']);
 });
 
 test('古い履歴を見ながらの操作は、その位置のまま。変な値は行き先に入れない', async () => {
   const s = setup(), get = async (q) => (await handleAdmin(new Request(`https://crm.example/admin/user/U1${q}`, { headers: { authorization: `Basic ${btoa('a:w')}` } }), s.engine.env, s.engine, s.engine.line)).text();
   assert.match(await get('?before=5.1'), /action="\/admin\/user\/U1\?before=5\.1"><input type="hidden" name="op" value="note"/);
+  assert.match(await get('?before=5.1'), /id="reply" autocomplete="off" action="\/admin\/user\/U1\/reply\?before=5\.1"/);
   assert.match(await get('?before=%22x'), /action="\/admin\/user\/U1"><input type="hidden" name="op" value="note"/);
 });
 
