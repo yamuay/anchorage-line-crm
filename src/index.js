@@ -18,7 +18,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     env.PUBLIC_URL = env.PUBLIC_URL || url.origin;
-    const line = new Line(env.LINE_CHANNEL_ACCESS_TOKEN);
+    const line = new Line(env.LINE_CHANNEL_ACCESS_TOKEN, undefined, !!env.SEND_STOP);
     const engine = new Engine(env, line);
     const p = url.pathname;
 
@@ -73,7 +73,8 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const engine = new Engine(env, new Line(env.LINE_CHANNEL_ACCESS_TOKEN));
+    const engine = new Engine(env, new Line(env.LINE_CHANNEL_ACCESS_TOKEN, undefined, !!env.SEND_STOP));
+    if (engine.line.stopped) { console.log('送信を止めているので、定期実行は何もしません'); return; }
     // 1人あての返信・予約は、別の回（1分ずらした定期実行）で送る。枠を分け合わないので、互いに遅らせない
     if (event.cron === REPLY_CRON) { ctx.waitUntil(runReplies(engine)); return; }
     ctx.waitUntil((async () => {

@@ -68,6 +68,7 @@ export async function submitReply(engine, user, form, by) {
   const find = () => db.prepare('SELECT * FROM scheduled_messages WHERE retry_key=?').bind(key).first();
   let s = await find(); // 前に受け付けた操作なら、その結果を返す（日時なども確かめ直さない）
   if (!s) {
+    if (engine.line.stopped) throw new InputError('アンカレ・ステップからの送信を止めています。');
     const list = items.filter((b) => b.type !== 'text');
     await check(engine, user, row);
     const now = engine.now(), at = form.at ? checkSendAt(form.at, now) : now;
@@ -78,7 +79,7 @@ export async function submitReply(engine, user, form, by) {
     // 記録の失敗を、送信の失敗と見せない
     try { await engine.log(id, 'admin', form.at ? `予約 ${form.at} (${by})` : `reply (${by})`); } catch (e) { console.error('reply log', what(e)); }
   }
-  if (!form.at && s.status === 'waiting') {
+  if (!form.at && s.status === 'waiting' && !engine.line.stopped) {
     // 行はもうあるので、ここで失敗しても「失敗」とは言わない（cron が続きを送る）
     try { await dispatch(engine, s); } catch (e) { console.error('reply', what(e)); }
     try { s = await find(); } catch (e) { console.error('reply', what(e)); s = { ...s, status: 'sending' }; }
@@ -93,10 +94,10 @@ async function dispatch(engine, s) {
   const { db, line } = engine, now = engine.now();
   // いまの処理だけが結果を書く。記録（events）の失敗で、結果を取り消さない
   const settle = async (status, error) => {
-    const r = await db.prepare('UPDATE scheduled_messages SET status=?, error=? WHERE id=? AND status=? AND claim IS ?').bind(status, error, s.id, s.status, s.claim).run();
+    const r = await db.prepare('UPDATE scheduled_messages SET status=?, error=? WHERE id=? AND status=? AND claim IS ? AND (payload IS NULL)=?').bind(status, error, s.id, s.status, s.claim, s.payload ? 0 : 1).run();
     if (r.meta?.changes) { try { await engine.log(s.user_id, 'error', `返信・予約送信: ${error}`); } catch (e) { console.error('reply log', what(e)); } }
   };
-  const before = !!s.payload; // 前の回が、LINEに届いているかもしれない
+  let before = !!s.payload; // 前の回が、LINEに届いているかもしれない
   if (s.status === 'sending' && !s.claim) return settle('unknown', UNKNOWN); // 以前の版で止まった行
   const since = before ? s.pushed_at : s.first_at;
   if (since && now - since > KEY_LIFE) return before ? settle('unknown', UNKNOWN) : settle('error', '送る準備に失敗し続けたため、送信をやめました。');
@@ -106,13 +107,14 @@ async function dispatch(engine, s) {
     .bind(crypto.randomUUID(), now, now, crypto.randomUUID(), s.id, s.status, s.claim).first();
   if (!mine) return;
   s = mine;
+  before = !!s.payload; // 読んでから「送信中」にするまでの間に、前の処理が内容を保存していることがある。その内容と時刻をそのまま使う
   if (!before) {
     if (s.blocked !== 0) return settle('error', 'ブロックされているため送信できませんでした。');
     let msgs;
     try { msgs = await build(engine, s, s); } catch (e) { if (e instanceof InputError) return settle('error', e.message); throw e; }
     // 送る内容を決めて保存してから送る
     const ready = { payload: JSON.stringify(msgs), pushed_at: engine.now() };
-    const r = await db.prepare("UPDATE scheduled_messages SET payload=?, pushed_at=? WHERE id=? AND status='sending' AND claim=?").bind(ready.payload, ready.pushed_at, s.id, s.claim).run();
+    const r = await db.prepare("UPDATE scheduled_messages SET payload=?, pushed_at=? WHERE id=? AND status='sending' AND claim=? AND payload IS NULL").bind(ready.payload, ready.pushed_at, s.id, s.claim).run();
     if (!r.meta?.changes) return;
     s = { ...s, ...ready };
   }
@@ -148,13 +150,14 @@ async function each(engine, rows, max) {
 // 定期実行：時刻が来た予約を送り、途中で止まったものを確かめ直す
 export async function runReplies(engine) {
   const { db } = engine, now = engine.now();
-  let failed; // 予約を読めなくても、確かめ直しは進める。失敗は最後に伝える
-  try {
-    const { results: due } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(now).all();
-    await each(engine, due, SEND_QUERIES);
-  } catch (e) { failed = e; }
-  // 順番は毎回変える（書き込めない行があっても、ほかの行にいつか必ず番が来る）
-  const { results: stuck } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY RANDOM() LIMIT ${MAX_ROWS}`).bind(now - LEASE).all();
-  await each(engine, stuck, RECOVER_QUERIES);
-  if (failed) throw new Error(`reply cron: 予約を読めない (${what(failed)})`);
+  // 片方を読めなくても、もう片方は進める。失敗は最後にまとめて伝える
+  // 確かめ直しの順番は毎回変える（書き込めない行があっても、ほかの行にいつか必ず番が来る）
+  const failed = [];
+  for (const [name, where, bind, max] of [
+    ['予約', "status='waiting' AND send_at<=? ORDER BY send_at", now, SEND_QUERIES],
+    ['確かめ直し', "status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY RANDOM()", now - LEASE, RECOVER_QUERIES],
+  ]) {
+    try { await each(engine, (await db.prepare(`SELECT * FROM scheduled_messages WHERE ${where} LIMIT ${MAX_ROWS}`).bind(bind).all()).results, max); } catch (e) { failed.push(`${name} (${what(e)})`); }
+  }
+  if (failed.length) throw new Error(`reply cron: 読めない ${failed.join('・')}`);
 }

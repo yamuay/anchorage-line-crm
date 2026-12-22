@@ -11,14 +11,27 @@
 | 分 | やること | 確認 |
 |---|---|---|
 | 0〜3 | LINE Developers → 本番チャネル（@anchoragekick）→「Messaging API設定」→ Webhook URL を控えておいたプロラインのURLに書き換え →「更新」→「検証」 | 「成功」と出る |
-| 3〜20 | 担当のClaudeに「アンカレ・ステップの自動配信を止めて」と依頼（2つある定期実行を `crons = []` の deploy で両方止める。止まるまで最大15分かかる） | Cloudflare の Triggers が空で、予定の時刻を過ぎても、どちらも動いていない |
+| 3〜20 | 担当のClaudeに「アンカレ・ステップの送信を止めて」と依頼（`npx wrangler deploy --var SEND_STOP:1`。自動配信・一斉配信・画面からの返信・自動応答が、すべて送れなくなる）。すでに動いている処理が終わるまで **15 分待つ** | 管理画面で自分あてに返信し、「送信を止めています」と出る |
 | 20〜27 | **止まったのを確かめてから**、プロラインで、切り替え時に「工事中」にしたシナリオのメッセージを「稼働中」に戻す（先に戻すと、両方から届くことがある） | 稼働中の表示 |
 | 27〜30 | 自分のLINEから本番アカウントに「こんにちは」を **1 通**送る | プロラインの自動返信「メッセージありがとうございます…」が届く |
 
 ## 注意
 - プロラインのメッセージを「稼働中」に戻すと、止まっていた人にそのメッセージが送られます。アンカレ・ステップから同じものを送った後だと二重に届くため、戻すかどうかは早めに決めます。
 - LINE の Webhook はリダイレクトを追わないので、URL は `https://step.anchorage.asia/webhook`（または旧 `https://crm.anchorage.asia/webhook`）をそのまま指定します。
-- 再びアンカレ・ステップに戻すときは、Webhook URL を `https://step.anchorage.asia/webhook` にして「検証」し、プロライン側を再び止めます。止めていた定期実行を動かすと、時刻を過ぎた予約や配信がまとめて送られるので、動かす前に、要らないものを取り消します。
+- 再びアンカレ・ステップに戻すときは、Webhook URL を `https://step.anchorage.asia/webhook` にして「検証」し、プロライン側を再び止めます。送信を動かす前に、下の「アンカレ・ステップの送信を動かす前に」を必ず行います。
+- 3〜27 分の間は、お客様のメッセージはプロラインに届きますが、プロラインのシナリオは止まったままです。この間に届いたものは、プロラインのトークで確かめて返します。
+- 送信を止めている間に、`--var SEND_STOP:1` を付けずに deploy すると、送信が動き出します。
+
+## アンカレ・ステップの送信を動かす前に
+止めている間に時刻を過ぎたものは、動かすとまとめて送られます。プロラインで対応したものが二重に届かないように、先に片づけます（データベースへの書き込みは、流す前に持ち主に確認）。
+1. 結果を確認中の返信を、送り直さない状態にする（送る内容と再送キーは消えない。相手には、届いたか確かめる）
+   `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, text FROM scheduled_messages WHERE status='sending' ORDER BY id"`
+   `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='unknown', error='届いたか確認できていません（手で止めました）' WHERE status='sending'"`
+2. 送信待ちの返信を確かめ、要らないものを友だちの画面で取り消す
+   `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at, text FROM scheduled_messages WHERE status='waiting' ORDER BY send_at"`
+3. 途中の一斉配信・予約した一斉配信を確かめ、要らないものを「一斉配信」の画面で中止・取り消す
+4. プロラインで送ったシナリオを、「シナリオ」の画面で停止する
+5. `npm run deploy`（`SEND_STOP` が外れる）
 
 ## 記録
 切り戻しを行ったら、日時・理由・担当・確認結果（PASS / FAIL）をこのファイルの下に追記します。

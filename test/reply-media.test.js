@@ -7,6 +7,7 @@ import worker from '../src/index.js';
 import { Engine } from '../src/engine.js';
 import { handleAdmin } from '../src/admin.js';
 import { waiting } from '../src/extras.js';
+import { Line } from '../src/line.js';
 import { REPLY_CRON, runReplies } from '../src/reply.js';
 
 // 本番では1回の処理ごとに Engine を作り直すので、問い合わせの数も数え直す
@@ -329,8 +330,50 @@ test('LINEへの呼び出しは、送り直しが続いても1回の処理で50�
 test('予約を読めなくても、途中で止まった返信は確かめ直す。失敗は伝える', async () => {
   const s = setup(), db = s.env.DB, prepare = db.prepare; stuck(s, 1, 'U1');
   db.prepare = (q) => { if (q.includes("status='waiting' AND send_at")) throw new Error('秘密の中身'); return prepare(q); };
-  await assert.rejects(sendScheduled(s.engine), (e) => /予約を読めない/.test(e.message) && !e.message.includes('秘密'));
+  await assert.rejects(sendScheduled(s.engine), (e) => /読めない 予約/.test(e.message) && !e.message.includes('秘密'));
   assert.equal(s.calls.length, 1);
+});
+
+test('送り直しが行を取る直前に、前の処理が内容を保存していたら、その内容と時刻をそのまま使う', async () => {
+  const s = setup(), db = s.env.DB, prepare = db.prepare;
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,claim,first_at,claimed_at,retry_key,send_at,status,created_at) VALUES ('U1','[[name]]','c',${T0 - 36e5},${T0 - 36e5},'k',1,'sending',1)`);
+  let hit = 0;
+  db.prepare = (q) => { if (!hit && q.startsWith("UPDATE scheduled_messages SET status='sending'")) { hit++; s.exec(`UPDATE scheduled_messages SET payload='[{"type":"text","text":"先に送った内容"}]', pushed_at=${T0 - 5000}`); } return prepare(q); };
+  const push = s.line.push; s.line.push = async (...a) => { await push(...a); throw Object.assign(new Error('x'), { status: 409 }); };
+  await sendScheduled(s.engine);
+  assert.equal(hit, 1); assert.deepEqual(s.calls.map((c) => c.m[0].text), ['先に送った内容']);
+  assert.deepEqual(s.q('SELECT body, at FROM messages').map((r) => [r.body, r.at]), [['先に送った内容', T0 - 5000]]);
+  assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'sent');
+});
+
+test('送る準備をやめる直前に、前の処理が内容を保存していたら、失敗と決めない', async () => {
+  const s = setup(), db = s.env.DB, prepare = db.prepare, old = T0 - 24 * 3600e3;
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,claim,first_at,claimed_at,retry_key,send_at,status,created_at) VALUES ('U1','x','c',${old},${old},'k',1,'sending',1)`);
+  db.prepare = (q) => { if (q.startsWith('UPDATE scheduled_messages SET status=?')) s.exec(`UPDATE scheduled_messages SET payload='[]', pushed_at=${T0}`); return prepare(q); };
+  await sendScheduled(s.engine); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'sending');
+});
+
+test('送信を止めている間（SEND_STOP）は、どこからも送らず、予約やステップの位置も変えない', async () => {
+  const s = setup(), sent = [], l = new Line('t', async (u, o) => { sent.push([u, o.method]); return new Response('{}'); }, true);
+  await assert.rejects(l.push('U1', [{ type: 'text', text: 'x' }]), { status: 403 }); await assert.rejects(l.reply('r', [])); await assert.rejects(l.multicast(['U1'], [{}])); assert.deepEqual(sent, []);
+  await l.quota(); assert.ok(sent.every(([, m]) => m === 'GET'));
+  stuck(s, 1, 'U1'); s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','予約',1,1)`); s.exec(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('U1','1',0,1,'active',1)`);
+  const all = () => JSON.stringify([s.q('SELECT * FROM scheduled_messages'), s.q('SELECT * FROM enrollments')]), was = all(), fetched = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('送ってはいけない'); };
+  try { for (const cron of ['*/5 * * * *', REPLY_CRON]) { const w = []; await worker.scheduled({ cron }, { ...s.env, SEND_STOP: '1' }, { waitUntil: (p) => w.push(p) }); await Promise.all(w); } } finally { globalThis.fetch = fetched; }
+  s.line.stopped = true; assert.equal(await s.engine.processDue(), 0);
+  assert.match(await (await s.reply([IMG])).text(), /送信を止めています/);
+  assert.equal(all(), was); assert.equal(s.calls.length, 0);
+});
+
+test('手順書の SQL で、確認中の返信を、内容と再送キーを残したまま止められる。そのあとは送られない', async () => {
+  for (const f of ['../README.md', '../docs/webhook-failover.md']) {
+    const s = setup(), sql = readFileSync(new URL(f, import.meta.url), 'utf8').match(/"(UPDATE scheduled_messages SET status='unknown'[^"]+)"/)[1];
+    stuck(s, 1, 'U1'); s.exec(sql); await sendScheduled(s.engine);
+    const [r] = s.q('SELECT * FROM scheduled_messages'); assert.equal(s.calls.length, 0);
+    assert.deepEqual([r.status, r.retry_key, !!r.payload], ['unknown', 'U10', true]);
+    assert.match(await (await s.reply('', { op: 'none' })).text(), /手で止めました/);
+  }
 });
 
 test('書き込めない「送信中」の行がたくさんあっても、ほかの行を確かめ直し、予約も送る', async () => {

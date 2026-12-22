@@ -61,12 +61,17 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
   1. 新しい受け付けと、新しく送り始めることを、データベースで止める。もう送り始めたものは最後まで進む（この間、画面の「返信する」は受け付けません。前の版に戻ると、また使えます）
      `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_reply BEFORE INSERT ON scheduled_messages WHEN NEW.retry_key IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
      `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_send BEFORE UPDATE ON scheduled_messages WHEN OLD.status='waiting' AND NEW.claim IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
-  2. 残りを確かめ、0 件にする
-     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at FROM scheduled_messages WHERE status='sending' OR (status='waiting' AND media IS NOT NULL)"`
-     - `waiting`（添付のある予約）は、友だちの画面で取り消す
-     - `sending`（結果を確認中）は画面から取り消せない。返信だけの定期実行が5分おきに、1件につき15分以上あけて確かめる。なくなるまで待つ（送り始めてから約23時間たつと、「届いたか不明」か「送信失敗」になる。データベースへの書き込みが失敗し続けるときは終わらないので、Cloudflare の状態を確かめる）
-  3. 前の版に戻す。前の版の `wrangler.toml`（`crons = ["*/5 * * * *"]`）で deploy し、Cloudflare の画面の Triggers から `1-59/5 * * * *` が消えたことを確かめる（`wrangler rollback` で定期実行まで元に戻るかは確かめていないので、必ず画面で見る。残っていると、前の版がその回にもステップ配信や一斉配信を動かす。消えるまで最大15分）（本文だけの予約は、前の版が時刻どおりに送る。トリガーは前の版の動きを止めない）
-  4. もう一度この版を出すときは、先に `DROP TRIGGER stop_reply` と `DROP TRIGGER stop_send` を同じ方法で流す
+  2. 残りを確かめる
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at, text FROM scheduled_messages WHERE status='sending' OR (status='waiting' AND media IS NOT NULL) ORDER BY id"`
+     - `waiting`（添付のある予約）は、友だちの画面で取り消す。画面に出ないときは、番号を入れて
+       `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting'"`
+     - `sending`（結果を確認中）は、急がなければ、返信だけの定期実行が確かめ終わるのを待つ（ふつうは数十分）。待てないときや、返信のしくみが壊れているときは、残したまま次へ進む
+  3. 返信だけの定期実行を外す。**この版のまま** `npx wrangler deploy --triggers "*/5 * * * *"` を流し、Cloudflare の画面の Triggers から `1-59/5 * * * *` が消えたことを確かめ、さらに15分待つ（前の版がこの回を受けると、ステップ配信や一斉配信も動かすため。本文だけの予約は、4 と 5 が終わるまで待つ）
+  4. まだ `sending` が残っていれば、送り直さない状態にする。送る内容と再送キーは消えない。届いたか分からないので、2 の一覧の相手に確かめる
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='unknown', error='届いたか確認できていません（手で止めました）' WHERE status='sending'"`
+  5. 前の版を deploy する（本文だけの予約は、前の版が時刻どおりに送る。1 のトリガーは前の版の動きを止めない）
+  6. もう一度この版を出すときは、先に `DROP TRIGGER stop_reply` と `DROP TRIGGER stop_send` を同じ方法で流す
+  - どれも本番のデータベースへの書き込みなので、流す前に持ち主に確認する。データベースに書き込めないときは、前の版に戻しても直らないので、先に Cloudflare の状態を確かめる
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。
