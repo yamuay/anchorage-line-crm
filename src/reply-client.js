@@ -9,14 +9,21 @@ export const MAX_MEDIA = 4;
 export function cleanMedia(raw) {
   if (!raw) return [];
   let list; try { list = JSON.parse(raw); } catch { list = null; }
-  if (!Array.isArray(list) || list.some((b) => b?.type !== 'image' && b?.type !== 'video')) throw new InputError('添付の指定が正しくありません。画面を開き直してください。');
+  const ok = (b) => (b?.type === 'image' || b?.type === 'video') && typeof b.url === 'string' && (b.preview === undefined || typeof b.preview === 'string');
+  if (typeof raw !== 'string' || !Array.isArray(list) || !list.every(ok)) throw new InputError('添付の指定が正しくありません。画面を開き直してください。');
   if (list.length > MAX_MEDIA) throw new InputError(`画像・動画は、画像URLも合わせて${MAX_MEDIA}つまでです。`);
   return list.length ? cleanBubbles(list) : [];
 }
 
+// 添付に、画像URLで指定した1枚を足す（合わせて4つまで）
+export function withImage(files, image) {
+  if (files.length + (image ? 1 : 0) > MAX_MEDIA) throw new InputError(`画像・動画は、画像URLも合わせて${MAX_MEDIA}つまでです。`);
+  return image ? [...files, { type: 'image', url: image }] : files;
+}
+
 // 予約の一覧に出す文言。壊れた行があっても画面は開けるようにする
-export function mediaLabels(raw) {
-  try { return cleanMedia(raw).map((b) => (b.type === 'video' ? '[動画]' : '[画像]')); } catch { return ['[添付を読めません]']; }
+export function mediaLabels(raw, image) {
+  try { return withImage(cleanMedia(raw), image).map((b) => (b.type === 'video' ? '[動画]' : '[画像]')); } catch { return ['[添付を読めません]']; }
 }
 
 export const REPLY_CSS = '<style>#reply textarea{box-sizing:border-box}.att{display:flex;flex-wrap:wrap;gap:10px}.att>div{display:flex;flex-direction:column;gap:4px;align-items:center}.err{background:#fde7e7;padding:8px;border-radius:6px}</style>';
@@ -24,6 +31,7 @@ export const REPLY_CSS = '<style>#reply textarea{box-sizing:border-box}.att{disp
 export const REPLY_CLIENT = SHARED + String.raw`
 const form = $('reply'), files = $('files'), media = C.media;
 let sending = false;
+const LIMIT = '画像・動画は、画像URLも合わせて' + C.max + 'つまでです。', count = () => media.length + (form.image.value.trim() ? 1 : 0);
 function drawMedia() {
   const box = $('att'); box.textContent = '';
   media.forEach((b, i) => box.append(el('div', {}, [thumb(b), btn('外す', () => { media.splice(i, 1); drawMedia(); }, { className: 'sub' })])));
@@ -34,14 +42,17 @@ files.onchange = async () => {
   const list = [...files.files], state = (t) => { $('state').textContent = t; };
   if (!list.length) return;
   busy++; files.disabled = true; say('');
+  const added = [];
   try {
-    if (media.length + list.length > C.max) throw new Error('画像・動画は' + C.max + 'つまでです。');
+    if (count() + list.length > C.max) throw new Error(LIMIT);
     for (const f of list) {
       const video = f.type.startsWith('video/'), b = { type: video ? 'video' : 'image', url: '' };
-      await (video ? upVideo : upImage)(b, f, state);
-      media.push(b); drawMedia();
+      try { await (video ? upVideo : upImage)(b, f, state); } catch (e) {
+        throw new Error(f.name + '：' + e.message + (list.length > 1 ? ' いま選んだ' + list.length + 'つは、どれも添付していません。選び直してください。' : ''));
+      }
+      added.push(b);
     }
-    say('');
+    media.push(...added); say(''); // 一部だけが付いたまま送られないように、全部そろってから付ける
   } catch (e) { say(e.message, true); } finally { busy--; files.value = ''; state(''); drawMedia(); }
 };
 form.addEventListener('submit', (e) => {
@@ -49,6 +60,7 @@ form.addEventListener('submit', (e) => {
   if (busy) return stop('アップロードが終わるまでお待ちください。');
   if (sending) return e.preventDefault(); // 二度押し
   if (!form.text.value.trim() && !media.length && !form.image.value.trim()) return stop('本文を入れるか、画像・動画を選んでください。');
+  if (count() > C.max) return stop(LIMIT);
   sending = true;
 });
 addEventListener('pageshow', () => { sending = false; });

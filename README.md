@@ -58,9 +58,16 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 ### 返信・予約送信の添付（STEP-014、migration 0012）を反映する・戻すとき
 どちらも本番への操作なので、流す前に持ち主に確認します。
 - **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、その間の予約の受け付けが失敗します。
-- **前の版に戻す**：増えた列はそのままで動きますが、前の版は予約の添付を扱えません（本文だけが届くか、何も届かずに「送信済み」になります）。先に、添付のある予約が残っていないか確かめ、友だちの画面で取り消してから戻します。画面に出ないときは、番号を入れて取り消します。
-  `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, send_at, text FROM scheduled_messages WHERE status='waiting' AND media IS NOT NULL ORDER BY send_at"`
-  `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting'"`
+- **前の版に戻す**：増えた列はそのままで動きますが、前の版は予約の添付を扱えません（本文だけが届くか、何も届かずに「送信済み」になります）。次の順で戻します。
+  1. 添付のある予約の、新しい受け付けを止める（添付の無い予約と、今すぐの返信は、そのまま使える）
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_media BEFORE INSERT ON scheduled_messages WHEN NEW.media IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
+  2. 残っている、添付のある予約を確かめる
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at, text FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL ORDER BY send_at"`
+     - `waiting` は、友だちの画面で取り消す。画面に出ないときは、番号を入れて
+       `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting'"`
+     - `sending` は送っている途中。前の版は `sending` の行を送らないので、残っていても戻してよい（15分たっても `sending` のままなら、届いたか分からないので、相手に確かめる）
+  3. 2 の一覧をもう一度出して、`waiting` が無いことを確かめてから、前の版を deploy する
+  4. もう一度この版を出すときは、先に `DROP TRIGGER stop_media` を同じ方法で流す
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

@@ -1,10 +1,12 @@
 // 1人あての返信に、画像・動画を添付する（STEP-014）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fakeD1 } from './fakedb.js';
 import { Engine } from '../src/engine.js';
 import { handleAdmin } from '../src/admin.js';
 import { sendScheduled } from '../src/extras.js';
+import { json } from '../src/broadcast-page.js';
 
 const T0 = Date.parse('2026-12-22T10:00:00+09:00');
 const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
@@ -45,6 +47,7 @@ test('空・多すぎる・壊れた・https でない添付は送らない', as
     ['', {}, /本文を入れるか/], ['[]', {}, /本文を入れるか/],
     [Array(5).fill(IMG), {}, /4つまで/], [Array(4).fill(IMG), { image: 'https://example.com/a.png' }, /4つまで/],
     ['{', {}, /正しくありません/], [[null], {}, /正しくありません/], [[{ type: 'text', text: 'x' }], {}, /正しくありません/],
+    [[{ type: 'image', url: [IMG.url] }], {}, /正しくありません/], [[{ type: 'image', url: { toString: 1 } }], {}, /正しくありません/], [[{ ...IMG, preview: 0 }], {}, /正しくありません/], ['{"length":1}', {}, /正しくありません/],
     [[{ type: 'image', url: 'http://example.com/a.png' }], {}, /https/], [[{ type: 'video', url: '' }], {}, /https/],
   ]) {
     const res = await s.reply(media, { text: extra.image ? 'x' : '', ...extra });
@@ -56,11 +59,11 @@ test('空・多すぎる・壊れた・https でない添付は送らない', as
 
 test('送信に失敗したら、選んだ添付を画面に残す', async () => {
   const s = setup(); s.fail = true;
-  const body = await (await s.reply([{ ...IMG, preview: 'https://crm.example/</script>' }], { text: 'x' })).text();
+  const body = await (await s.reply([IMG], { text: 'x' })).text();
   assert.match(body, /送信できませんでした/);
   const cfg = body.match(/id="cfg">(.*?)<\/script>/)[1];
-  assert.equal(JSON.parse(cfg).media[0].url, IMG.url);
-  assert.ok(!body.includes('crm.example/</script>'));
+  assert.deepEqual(JSON.parse(cfg).media, [IMG]);
+  assert.ok(!json({ x: '</script>' }).includes('<')); // 画面に埋め込む JSON は、タグを閉じられない
 });
 
 test('予約でも添付を保存し、時刻に1回だけ送る。添付の無い以前の予約も送れる', async () => {
@@ -89,4 +92,27 @@ test('壊れた添付の予約があっても画面は開ける。時刻が来�
 test('名前を差し込んで5000文字を超える本文は送らない', async () => {
   const s = setup(); s.exec(`UPDATE users SET display_name='${'あ'.repeat(20)}'`);
   assert.match(await (await s.reply([IMG], { text: '[[name]]'.repeat(300) })).text(), /長すぎます/); assert.equal(s.calls.length, 0);
+});
+
+test('保存した予約の添付が、画像URLと合わせて4つを超えていたら送らない。長すぎる本文の予約も送らない', async () => {
+  const s = setup(); s.exec(`UPDATE users SET display_name='${'あ'.repeat(20)}'`);
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,image,media,send_at,created_at) VALUES ('U1','x','https://example.com/a.png','${JSON.stringify(Array(4).fill(IMG))}',${T0},1)`);
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','${'[[name]]'.repeat(300)}',${T0},1)`);
+  assert.match(await (await s.reply('', { op: 'none' })).text(), /添付を読めません/);
+  await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 0); assert.deepEqual(s.q('SELECT status FROM scheduled_messages').map((r) => r.status), ['error', 'error']);
+});
+
+test('添付のある予約を取り消すと、送らない', async () => {
+  const s = setup(); await s.reply([IMG], { at: '2026-12-22T12:00' });
+  await s.reply('', { op: 'unschedule', id: '1' }); s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 0); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'cancelled');
+});
+
+test('README の戻す手順の SQL は、添付のある予約だけを止める', async () => {
+  const s = setup(), sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(CREATE TRIGGER stop_media[^"]+)"/)[1];
+  s.exec(sql); const at = '2026-12-22T12:00';
+  assert.match(await (await s.reply([IMG], { at })).text(), /送信できませんでした/);
+  assert.equal((await s.reply('', { text: 'a', at })).status, 303); assert.equal((await s.reply([IMG])).status, 303);
+  assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1); assert.equal(s.calls.length, 1);
 });
