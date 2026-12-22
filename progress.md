@@ -3,6 +3,18 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## STEP-012 1人あての返信に画像・動画を添付する — Claude 2026-12-22
+
+> Ryota 2026-12-22「ユーザへの送信には画像や動画を添付できるようにしてください。」（友だちの画面 `/admin/user/…` を指して）。ブランチ `claude/project-thread-qrpd0c`。
+
+- **変更ファイル**: `src/reply-client.js`（新規。添付の確認と、画面で動く部分）、`src/admin.js`（返信フォーム、予約の一覧）、`src/engine.js`（`replyMessages`）、`migrations/0012_reply_media.sql`（`scheduled_messages.media` を追加）、`test/reply-media.test.js`（新規）、`test/fakedb.js`、`README.md`、`feature_list.json`
+- **しくみ**: アップロードは一斉配信と同じもの（`/admin/broadcast/upload`、R2）を使う。画面はファイルを先にアップロードし、URL の一覧を返信フォームと一緒に送る。本文と添付は 1 回の push にまとめる。予約は `media` に JSON で保存し、以前の `image` だけの予約もそのまま送れる
+- **自分の解釈で決めたこと**: (1) 「ユーザへの送信」は、友だちの画面の「返信する」と予約送信 (2) 添付は画像 URL も合わせて 4 つまで（LINE は 1 回 5 件まで。超えると 2 回に分かれて 2 通分になる） (3) 画像の URL 指定は残し、折りたたんだ (4) スタッフも添付できる（一斉配信のアップロードはもともとスタッフも使える） (5) 動画は MP4 だけ（一斉配信と同じ。iPhone の MOV は断る）
+- **PASS**: `npm test` 106 件（Linux、Node 22）。ヘッドレスの Chromium で、LINE と R2 を偽物にして、画像 2 枚と 9MB の動画の添付・外す・送信・予約、MOV・5 つ以上・空・アップロード中の送信を断ることを確かめた（中身の無い MP4 なので、表紙の自動作成と再生は確かめていない）
+- **NOT RUN**: 実際の LINE での受信、iPhone・Android の実機、Codex のレビュー（A1）
+- **本番への反映**: 先に `migrations/0012_reply_media.sql` を本番 D1 に 1 回だけ流し、それから deploy する（逆にすると、間の予約送信が失敗する）。どちらも持ち主の確認のあと
+- **人が確かめる項目**: (1) テスト用アカウントの自分あてに、画像と動画を送って、LINE で開けること (2) 予約でも届くこと
+
 ## STEP-003 A9 の軽い指摘（P2）を直す — Claude 2026-12-21
 
 > PR 26（`603d7ea`）は Codex A9 が PASS（P2 2 件）、Claude がマージした（`3acab78`）。P2 2 件をこの PR で直す。ブランチ `step-003-a9-docs`。STEP-003 の Codex は 9/10 回使ったので、この PR のレビュー（A10）が最後の 1 回。

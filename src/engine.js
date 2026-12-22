@@ -81,8 +81,10 @@ export class Engine {
   }
 
   // 管理画面の返信（本文・画像）をLINEの形にする
-  async replyMessages(user, { text, image }) {
-    return [...(text ? await this.render(user, [{ type: 'text', text }]) : []), ...(image ? [{ type: 'image', originalContentUrl: image, previewImageUrl: image }] : [])];
+  // media は [{type:'image'|'video', url, preview}]（予約分は D1 に入れた JSON の文字列）
+  async replyMessages(user, { text, image, media }) {
+    const files = typeof media === 'string' ? JSON.parse(media || '[]') : media || [];
+    return this.render(user, [...(text ? [{ type: 'text', text }] : []), ...files, ...(image ? [{ type: 'image', url: image }] : [])]);
   }
 
   async upsertUser(userId, fields) {

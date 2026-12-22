@@ -17,6 +17,13 @@
       "depends_on": [
         "OPS-001"
       ]
+    },
+    {
+      "id": "STEP-012",
+      "title": "友だち1人あての返信・予約送信に、画像・動画を添付する",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
     }
   ]
 }
