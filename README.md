@@ -56,7 +56,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
 
 ### 1人あての返信・予約送信（STEP-012、migration 0012）を反映する・戻すとき
-- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、1人あての返信と予約送信が失敗します。
+- **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、1人あての返信と予約送信が失敗します。定期実行が2つになります（1つ目はステップ配信・一斉配信、2つ目は返信と予約。無料プランはアカウント全体で5つまで）。deploy のあと、Cloudflare の画面の Triggers に2つ出ていることを確かめます。
 - **前の版に戻す**：増えた列はそのままで動きますが、前の版は添付と「送信中」の行を扱えません（添付のある予約は本文だけが届くか、何も送らずに「送信済み」になります）。次の順で戻します。
   1. 新しい受け付けと、新しく送り始めることを、データベースで止める。もう送り始めたものは最後まで進む（この間、画面の「返信する」は受け付けません。前の版に戻ると、また使えます）
      `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_reply BEFORE INSERT ON scheduled_messages WHEN NEW.retry_key IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
@@ -64,7 +64,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
   2. 残りを確かめ、0 件にする
      `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at FROM scheduled_messages WHERE status='sending' OR (status='waiting' AND media IS NOT NULL)"`
      - `waiting`（添付のある予約）は、友だちの画面で取り消す
-     - `sending`（結果を確認中）は画面から取り消せない。15分おきに自動で確かめるので、なくなるまで待つ（最長で約1日後に「届いたか不明」になる）
+     - `sending`（結果を確認中）は画面から取り消せない。返信だけの定期実行が5分おきに、1件につき15分以上あけて確かめる。なくなるまで待つ（送り始めてから約23時間たつと、「届いたか不明」か「送信失敗」になる。データベースへの書き込みが失敗し続けるときは終わらないので、Cloudflare の状態を確かめる）
   3. 前の版に戻す（本文だけの予約は、前の版が時刻どおりに送る。トリガーは前の版の動きを止めない）
   4. もう一度この版を出すときは、先に `DROP TRIGGER stop_reply` と `DROP TRIGGER stop_send` を同じ方法で流す
 

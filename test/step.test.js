@@ -7,7 +7,7 @@ import { Line } from '../src/line.js';
 import { handleAdmin } from '../src/admin.js';
 import { runPending, startDue, resolveTarget, countTarget } from '../src/broadcast.js';
 import { waiting, findKeyword, monthly } from '../src/extras.js';
-import { sendScheduled } from '../src/reply.js';
+import { runReplies } from '../src/reply.js';
 import { openLink, trackBubbles } from '../src/links.js';
 
 const T0 = Date.parse('2026-12-20T10:00:00+09:00'), H = 3600e3;
@@ -25,7 +25,7 @@ function setup(n = 0) {
   const api = async (path, body, opt) => (await req(`/admin/broadcast/${path}`, body, { ...opt, json: true })).json();
   const bc = (bubbles, extra = {}) => api('send', { target: 'all', count: n, bubbles, nonce: crypto.randomUUID(), confirm: true, ...extra });
   const exec = (q) => env.DB.raw.exec(q), q = (x) => env.DB.raw.prepare(x).all();
-  const cron = async () => { const e = fresh(); await sendScheduled(e); await e.processDue(); await startDue(e); await runPending(e); return e.db.count; };
+  const cron = async () => { const e = fresh(); await runReplies(e); await e.processDue(); await startDue(e); await runPending(e); return e.db.count; };
   return Object.assign(s, { env, line, fresh, req, api, bc, exec, q, cron });
 }
 const text = (t) => [{ type: 'text', text: t }];

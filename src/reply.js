@@ -10,10 +10,10 @@ import { outgoingStatements } from './messages.js';
 export const MAX_MEDIA = 4;
 const MAX_RENDERED = 5000; // 差し込んだあとの、LINEの1つの本文の上限
 const LEASE = 15 * 60e3; // これより長く「送信中」なら、途中で止まったとみなす（cron の1回は最大15分）
-// データベースの問い合わせは1回の処理で50回まで。ステップ配信（32回まで）と一斉配信の分を残す。
-// 1行に3回（クーポンの差し込みは最大4回増える）なので、ふつうは5行、最大でも20回ほどで終わる
-const MAX_QUERIES = 13, MAX_ROWS = 20;
-const RECOVER_QUERIES = 38, RECOVER_CALLS = 35; // 確かめ直しを始めてよい上限（1行に問い合わせは最大8回、LINEは2回。1回に5行まで）
+// 返信だけの定期実行（wrangler.toml の crons の2つ目と同じ文字）
+export const REPLY_CRON = '1-59/5 * * * *';
+// 問い合わせは1回の処理で50回まで。1行に最大8回（ふつうは3回）。予約が多くても、確かめ直しの分（10回以上）を必ず残す
+const SEND_QUERIES = 22, RECOVER_QUERIES = 40, MAX_ROWS = 20;
 const KEY_LIFE = 23 * 3600e3; // LINEが再送キーを覚えているのは24時間。余裕を1時間とる
 
 // 添付（JSON）を確かめて整える
@@ -136,21 +136,19 @@ async function dispatch(engine, s) {
   } catch (e) { console.error('reply record', what(e)); }
 }
 
-// 定期実行：何行か続けて送る。1行の失敗で止めない
+// 何行か続けて送る。1行の失敗で止めない
 async function each(engine, rows, max) {
   for (const s of rows) {
     if (engine.db.count > max) break; // 残りは次の回
     try { await dispatch(engine, s); } catch (e) { console.error('reply cron', what(e)); }
   }
 }
-// 時刻が来た予約（まだ送り始めていないもの）
-export async function sendScheduled(engine) {
-  const { results } = await engine.db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(engine.now()).all();
-  await each(engine, results, MAX_QUERIES);
-}
-// 途中で止まったものの確かめ直し。ふつうの予約・ステップ配信・一斉配信を遅らせないように、最後に、残った枠だけで行う
-export async function recoverReplies(engine) {
-  if (engine.db.count > RECOVER_QUERIES || engine.line.calls > RECOVER_CALLS) return;
-  const { results } = await engine.db.prepare(`SELECT * FROM scheduled_messages WHERE status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY COALESCE(claimed_at,send_at) LIMIT 5`).bind(engine.now() - LEASE).all();
-  await each(engine, results, RECOVER_QUERIES);
+// 定期実行：時刻が来た予約を送り、途中で止まったものを確かめ直す
+export async function runReplies(engine) {
+  const { db } = engine, now = engine.now();
+  const { results: due } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='waiting' AND send_at<=? ORDER BY send_at LIMIT ${MAX_ROWS}`).bind(now).all();
+  await each(engine, due, SEND_QUERIES);
+  // 順番は毎回変える（書き込めない行があっても、ほかの行にいつか必ず番が来る）
+  const { results: stuck } = await db.prepare(`SELECT * FROM scheduled_messages WHERE status='sending' AND COALESCE(claimed_at,send_at)<=? ORDER BY RANDOM() LIMIT ${MAX_ROWS}`).bind(now - LEASE).all();
+  await each(engine, stuck, RECOVER_QUERIES);
 }

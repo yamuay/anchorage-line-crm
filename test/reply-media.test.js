@@ -7,10 +7,10 @@ import worker from '../src/index.js';
 import { Engine } from '../src/engine.js';
 import { handleAdmin } from '../src/admin.js';
 import { waiting } from '../src/extras.js';
-import { recoverReplies, sendScheduled as run } from '../src/reply.js';
+import { REPLY_CRON, runReplies } from '../src/reply.js';
 
 // 本番では1回の処理ごとに Engine を作り直すので、問い合わせの数も数え直す
-const sendScheduled = async (engine) => { engine.db.count = 0; await run(engine); await recoverReplies(engine); };
+const sendScheduled = async (engine) => { engine.db.count = 0; await runReplies(engine); };
 const T0 = Date.parse('2026-12-22T10:00:00+09:00');
 const IMG = { type: 'image', url: 'https://crm.example/media/bc-1.jpg', preview: 'https://crm.example/media/bc-2.jpg' };
 const VID = { type: 'video', url: 'https://crm.example/media/bc-3.mp4' };
@@ -245,10 +245,10 @@ test('書き込めない行が先に並んでいても、あとの予約を同�
   await sendScheduled(s.engine); assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
 });
 
-test('予約がたまっていても、問い合わせの数はステップ配信の分を残す', async () => {
+test('予約がたまっていても、問い合わせの数は確かめ直しの分を残す', async () => {
   for (const text of ['a', '[[coupon:trial]][[coupon:join]]']) {
     const s = setup(); for (let i = 0; i < 9; i++) { s.exec(`INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('V${i}','B',0,1)`); s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('V${i}','${text}',${T0},1)`); }
-    s.engine.db.count = 0; await run(s.engine); assert.ok(s.engine.db.count <= 20, String(s.engine.db.count)); assert.ok(s.calls.length >= 2);
+    await sendScheduled(s.engine); assert.ok(s.engine.db.count <= 32, String(s.engine.db.count)); assert.ok(s.calls.length >= 2);
     for (let i = 0; i < 5; i++) await sendScheduled(s.engine);
     assert.equal(s.calls.length, 9);
   }
@@ -304,23 +304,33 @@ test('LINEの返事を待つ間に届いたメッセージは、未返信に残�
   await s.reply('', { text: 'a' }); assert.equal(s.q('SELECT at FROM messages')[0].at, T0);
 });
 
-test('確かめ直しは、予約・ステップ配信・一斉配信より先に枠を使わない。枠が残っていなければ次の回にする', async () => {
-  const s = setup(); s.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U2','B',0,1)");
-  for (let i = 0; i < 13; i++) s.exec(`INSERT INTO scheduled_messages (user_id,text,payload,claim,first_at,pushed_at,claimed_at,retry_key,send_at,status,created_at) VALUES ('U2','x','[{"type":"text","text":"x"}]','c',${T0 - 36e5},${T0 - 36e5},${T0 - 36e5},'k${i}',1,'sending',1)`);
-  s.engine.db.count = 0; await run(s.engine); assert.equal(s.engine.db.count, 1); assert.equal(s.calls.length, 0);
-  s.exec("CREATE TRIGGER t BEFORE UPDATE ON scheduled_messages WHEN OLD.user_id='U2' BEGIN SELECT RAISE(ABORT,'x'); END");
-  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0},1)`);
-  await sendScheduled(s.engine); assert.deepEqual(s.calls.map((c) => c.m[0].text), ['ok']);
-  s.exec('DROP TRIGGER t');
-  s.engine.db.count = 39; await recoverReplies(s.engine); assert.equal(s.engine.db.count, 39);
-  s.engine.db.count = 0; await recoverReplies(s.engine); assert.equal(s.calls.length, 6);
+const stuck = (s, n, user = 'U2') => { for (let i = 0; i < n; i++) s.exec(`INSERT INTO scheduled_messages (user_id,text,payload,claim,first_at,pushed_at,claimed_at,retry_key,send_at,status,created_at) VALUES ('${user}','x','[{"type":"text","text":"${user}"}]','c',${T0 - 36e5},${T0 - 36e5},${T0 - 36e5},'${user}${i}',1,'sending',1)`); };
+test('確かめ直しは、予約がたくさんあっても毎回進む。上限の50回は超えない', async () => {
+  for (const text of ['ok', '[[coupon:trial]][[coupon:join]]']) {
+    const s = setup(); stuck(s, 30);
+    for (let i = 0; i < 60; i++) { s.exec(`INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('V${i}','B',0,1)`); s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('V${i}','${text}',${T0},1)`); }
+    await sendScheduled(s.engine);
+    assert.ok(s.engine.db.count < 50, String(s.engine.db.count));
+    assert.ok(s.calls.filter((c) => c.to === 'U2').length >= 1); assert.ok(s.calls.filter((c) => c.to !== 'U2').length >= 3);
+  }
 });
 
-test('定期実行：予約送信の表が読めなくても、ステップ配信は動く。確かめ直しは一斉配信のあと', async () => {
-  const s = setup(), order = [], prepare = s.env.DB.prepare;
-  s.env.DB.prepare = (q) => { for (const [k, re] of [['予約', /scheduled_messages WHERE status='waiting'/], ['ステップ', /FROM enrollments/], ['一斉', /FROM broadcasts WHERE status='sending'/], ['確かめ直し', /scheduled_messages WHERE status='sending'/]]) if (re.test(q) && order.at(-1) !== k) order.push(k); if (/scheduled_messages/.test(q)) throw new Error('no such column'); return prepare(q); };
-  const wait = []; await worker.scheduled({}, s.env, { waitUntil: (p) => wait.push(p) }); await Promise.all(wait);
-  assert.deepEqual(order, ['予約', 'ステップ', '一斉', '確かめ直し']);
+test('書き込めない「送信中」の行がたくさんあっても、ほかの行を確かめ直し、予約も送る', async () => {
+  const s = setup(); s.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U2','B',0,1)");
+  stuck(s, 40); stuck(s, 1, 'U1');
+  s.exec("CREATE TRIGGER t BEFORE UPDATE ON scheduled_messages WHEN OLD.user_id='U2' BEGIN SELECT RAISE(ABORT,'x'); END");
+  s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','ok',${T0},1)`);
+  await sendScheduled(s.engine); assert.equal(s.calls.filter((c) => c.m[0].text === 'ok').length, 1);
+  for (let i = 0; i < 200 && s.calls.length < 2; i++) await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 2);
+});
+
+test('定期実行：返信と、ステップ・一斉配信は別の回で動く。wrangler.toml と同じ時刻の文字を使う', async () => {
+  const crons = JSON.parse(readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8').match(/^crons = (.*)$/m)[1]);
+  assert.equal(crons.length, 2); assert.equal(crons[1], REPLY_CRON);
+  const ran = async (cron) => { const s = setup(), seen = new Set(), prepare = s.env.DB.prepare; s.env.DB.prepare = (q) => { for (const t of ['scheduled_messages', 'enrollments', 'broadcasts', 'login_failures']) if (q.includes(t)) seen.add(t); return prepare(q); }; const w = []; await worker.scheduled({ cron }, s.env, { waitUntil: (p) => w.push(p) }); await Promise.all(w); return [...seen].sort(); };
+  assert.deepEqual(await ran(crons[0]), ['broadcasts', 'enrollments', 'login_failures']);
+  assert.deepEqual(await ran(crons[1]), ['scheduled_messages']);
 });
 
 test('失敗の記録が書けなくても、失敗と決める', async () => {

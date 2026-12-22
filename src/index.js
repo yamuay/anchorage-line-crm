@@ -7,7 +7,7 @@ import { handleAdmin } from './admin.js';
 import { esc, page } from './html.js';
 import { runImport } from './importer.js';
 import { runPending, startDue } from './broadcast.js';
-import { recoverReplies, sendScheduled } from './reply.js';
+import { REPLY_CRON, runReplies } from './reply.js';
 import { openLink } from './links.js';
 import { cleanLoginFailures } from './staff.js';
 import { inflowCallback, openInflow } from './inflow.js';
@@ -74,13 +74,11 @@ export default {
 
   async scheduled(event, env, ctx) {
     const engine = new Engine(env, new Line(env.LINE_CHANNEL_ACCESS_TOKEN));
+    // 1人あての返信・予約は、別の回（1分ずらした定期実行）で送る。枠を分け合わないので、互いに遅らせない
+    if (event.cron === REPLY_CRON) { ctx.waitUntil(runReplies(engine)); return; }
     ctx.waitUntil((async () => {
-      const failed = (name) => (e) => console.error(name, e?.status || e?.name);
       let busy = false;
-      // 予約送信の失敗で、ステップ配信と一斉配信を止めない
-      await sendScheduled(engine).catch(failed('sendScheduled'));
       try { await engine.processDue(); await startDue(engine); busy = await runPending(engine); } finally {
-        await recoverReplies(engine).catch(failed('recoverReplies'));
         // 一斉配信の途中や、配信が重なったときは、履歴の取り込みを次の回に回す
         if (!busy && engine.db.count < 38) await runImport(env);
       }

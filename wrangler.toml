@@ -9,9 +9,11 @@ routes = [
   { pattern = "crm.anchorage.asia", custom_domain = true },
 ]
 
-# 5分おきにステップ配信の送信待ちを処理
+# どちらも5分おき。1回の処理で使える問い合わせの数（無料プランは50回）を分け合わないように、2つに分ける
+#   1つ目：ステップ配信・一斉配信・履歴の取り込み
+#   2つ目：1人あての返信・予約送信（src/reply.js の REPLY_CRON と同じ文字にする）
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "1-59/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
