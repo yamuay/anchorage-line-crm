@@ -25,6 +25,8 @@ TZ_OFFSET_MIN = "540"
 PUBLIC_URL = "https://step.anchorage.asia"
 # 旧URL。ここに来たリクエストは PUBLIC_URL へ 301 で転送する（LINE の Webhook は転送を追わないので /webhook は除く）
 LEGACY_HOSTS = "crm.anchorage.asia"
+# 1人あての返信・予約の、画像・動画の添付。"off" にすると、新しい添付だけを止める（予約ずみの添付は送る）。使い方は README
+REPLY_MEDIA = "on"
 
 # 秘密情報は `wrangler secret put` で登録：
 #   LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, ADMIN_PASSWORD

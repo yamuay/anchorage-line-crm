@@ -109,20 +109,30 @@ test('添付のある予約を取り消すと、送らない', async () => {
   assert.equal(s.calls.length, 0); assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'cancelled');
 });
 
-test('README の戻す手順の SQL は、添付のある予約だけを止める', async () => {
-  const s = setup(), sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(CREATE TRIGGER IF NOT EXISTS stop_media[^"]+)"/)[1];
-  s.exec(sql); const at = '2026-12-22T12:00';
-  assert.match(await (await s.reply([IMG], { at })).text(), /送信できませんでした/);
-  assert.equal((await s.reply('', { text: 'a', at })).status, 303); assert.equal((await s.reply([IMG])).status, 303);
-  assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1); assert.equal(s.calls.length, 1);
+test('REPLY_MEDIA=off：新しい添付だけを止める。予約ずみの添付は時刻に送り、本文だけの返信と予約は使える', async () => {
+  const s = setup(), at = '2026-12-22T12:00'; await s.reply([IMG], { text: '前に予約', at });
+  s.engine.env.REPLY_MEDIA = 'off';
+  for (const extra of [{}, { at }]) { const body = await (await s.reply([IMG], { text: 'x', ...extra })).text(); assert.match(body, /class="flash">画像・動画の添付は、いま止めています。何も送っていません/); assert.match(body, /"media":\[\]/); assert.match(body, /<div hidden><p><label>画像・動画を添付/); }
+  assert.equal(s.calls.length, 0); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
+  assert.equal((await s.reply('', { text: 'a' })).status, 303); assert.equal((await s.reply('', { text: 'b', at })).status, 303);
+  s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m.map((m) => m.type)), [['text'], ['text', 'image'], ['text']]);
 });
 
-test('返信の画面は、前の版に無い行き先（/reply）に送る。README の取り消しの SQL は、添付のある予約だけに効く', async () => {
-  const s = setup(); await s.reply([IMG], { at: '2026-12-22T12:00' }); await s.reply('', { text: 'a', at: '2026-12-22T12:00' });
-  assert.match(await (await s.reply('', { op: 'none' })).text(), /id="reply" autocomplete="off" action="\/admin\/user\/U1\/reply"/);
-  const sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(UPDATE scheduled_messages SET status='cancelled'[^"]+)"/)[1];
-  assert.deepEqual([1, 2].map((id) => s.q(sql.replace('番号', id)).length), [1, 0]);
-  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['cancelled', 'waiting']);
+test('README の、前に戻してよいかを確かめる SQL は、添付のある送信待ちの予約だけを数える', async () => {
+  const s = setup(), at = '2026-12-22T12:00', sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(SELECT COUNT[^"]+)"/)[1];
+  await s.reply('', { text: 'a', at }); assert.equal(s.q(sql)[0].n, 0);
+  await s.reply([IMG], { at }); assert.equal(s.q(sql)[0].n, 1);
+  s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine); assert.equal(s.q(sql)[0].n, 0);
+});
+
+test('返信の画面は、前の版に無い行き先（/reply）に送る。送れなかったあとの画面でも、ほかの操作とリンクは友だちの画面に向く', async () => {
+  const s = setup(); s.exec("UPDATE users SET blocked=1");
+  const blocked = await (await s.reply('', { text: 'x' })).text(); s.exec("UPDATE users SET blocked=0, notify=1");
+  const body = await (await s.reply('', { image: 'x' })).text();
+  assert.match(body, /id="reply" autocomplete="off" action="\/admin\/user\/U1\/reply"/);
+  for (const b of [blocked, body]) { const page = b.slice(b.indexOf('id="talk"') - 3000); assert.ok(!/<form method="post"(?![^>]*action=)/.test(page)); assert.ok(!page.includes('href="?')); assert.ok(!page.includes('/admin/user/$')); }
+  assert.match(body, /action="\/admin\/user\/U1" style="display:inline"><input type="hidden" name="op" value="notify_test"/);
 });
 
 test('/reply は返信だけを受け付ける。開いたときやほかの操作は、友だちの画面へ移すだけ', async () => {

@@ -31,7 +31,7 @@ export const REPLY_CSS = '<style>#reply textarea{box-sizing:border-box}.att{disp
 export const REPLY_CLIENT = SHARED + String.raw`
 const form = $('reply'), files = $('files'), media = C.media;
 let sending = false;
-const PAGE = form.action.replace(/\/reply$/, ''); // 友だちの画面。送れずに /reply のまま出たときも、ほかの操作やリンクはこちらに向ける
+const PAGE = form.action.replace(/\/reply$/, ''); // 友だちの画面。送れずに /reply のまま出たときも、読み直しがこちらに向くようにする
 if (/\/reply$/.test(location.pathname)) history.replaceState(null, '', PAGE);
 const LIMIT = '画像・動画は、画像URLも合わせて' + C.max + 'つまでです。', count = () => media.length + (form.image.value.trim() ? 1 : 0);
 function drawMedia() {
