@@ -266,10 +266,41 @@ test('まだ終わっていない予約は、失敗がたくさんあっても�
   assert.match(body, /古い予約/); assert.equal(body.match(/送信失敗：/g).length, 10); assert.match(body, /失敗11。/);
 });
 
-test('README の戻す手順の SQL で、新しい受け付けだけを止められる', async () => {
-  const s = setup(), sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(CREATE TRIGGER stop_reply[^"]+)"/)[1];
-  s.exec(sql); assert.equal((await s.reply([IMG])).status, 200); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 0); assert.equal(s.calls.length, 0);
+test('README の戻す手順の SQL で、新しい受け付けと送り始めだけを止められる。前の版は止めない', async () => {
+  const s = setup(), sql = [...readFileSync(new URL('../README.md', import.meta.url), 'utf8').matchAll(/"(CREATE TRIGGER stop_\w+[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(sql.length, 2);
+  await s.reply('', { text: '予約', at: '2026-12-22T12:00' }); s.fail = 500; await s.reply('', { text: '途中' }); s.fail = 0;
+  sql.forEach(s.exec);
+  assert.equal((await s.reply([IMG])).status, 200); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 2);
+  s.now = T0 + 3 * 3600e3; await sendScheduled(s.engine);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['waiting', 'sent']);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['途中']);
   s.exec("INSERT INTO scheduled_messages (user_id,text,image,send_at,by_name,created_at) VALUES ('U1','前の版','',1,'',1)");
+  s.exec("UPDATE scheduled_messages SET status='sending' WHERE status='waiting'"); // 前の版の送り始め
+});
+
+test('画面に出し直して添付の書き方が変わっても、同じ操作なら1回だけ届く', async () => {
+  const s = setup(), db = s.env.DB, prepare = db.prepare; let hit = false;
+  db.prepare = (q) => { const st = prepare(q); if (!hit && q.startsWith('INSERT INTO scheduled_messages')) return { bind: (...a) => ({ run: async () => { hit = true; await st.bind(...a).run(); throw new Error('D1'); } }) }; return st; };
+  const body = await (await s.reply([{ url: 'https://CRM.example/media/a.jpg', type: 'image' }], N)).text();
+  const again = JSON.stringify(JSON.parse(body.match(/id="cfg">(.*?)<\/script>/)[1]).media);
+  assert.ok(again.includes('https://crm.example/media/a.jpg'));
+  await s.reply(again, N); await sendScheduled(s.engine);
+  assert.equal(s.calls.length, 1); assert.equal(s.q('SELECT * FROM scheduled_messages').length, 1);
+});
+
+test('送る直前の名前とブロックの状態を使う', async () => {
+  const s = setup(); s.exec("INSERT INTO users (user_id,display_name,blocked,followed_at) VALUES ('U2','B',0,1),('U3','C',0,1)");
+  ['U1', 'U2', 'U3'].forEach((u, i) => s.exec(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('${u}','[[name]]',${T0 - 9 + i},1)`));
+  const push = s.line.push; s.line.push = async (...a) => { await push(...a); s.exec("UPDATE users SET display_name='新' WHERE user_id='U2'; UPDATE users SET blocked=1 WHERE user_id='U3'"); };
+  await sendScheduled(s.engine);
+  assert.deepEqual(s.calls.map((c) => c.m[0].text), ['Aさん', '新さん']);
+  assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['sent', 'sent', 'error']);
+});
+
+test('LINEの返事を待つ間に届いたメッセージは、未返信に残る', async () => {
+  const s = setup(), push = s.line.push; s.line.push = async (...a) => { await push(...a); s.now += 9000; };
+  await s.reply('', { text: 'a' }); assert.equal(s.q('SELECT at FROM messages')[0].at, T0);
 });
 
 test('失敗の記録が書けなくても、失敗と決める', async () => {

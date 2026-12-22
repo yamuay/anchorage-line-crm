@@ -72,6 +72,8 @@ export async function handleAdmin(req, env, engine, line) {
       const now = await progress(db, Number(body.id) || 0);
       return now ? Response.json(now) : Response.json({ error: '配信が見つかりません。' }, { status: 404 });
     } catch (e) {
+      // アップロードの想定外の失敗は、例外の文を画面にもログにも出さない
+      if (!(e instanceof InputError) && api[1] === 'upload') { console.error('upload', what(e)); return Response.json({ error: 'アップロードに失敗しました。もう一度お試しください。' }, { status: 500 }); }
       if (!(e instanceof InputError)) console.error('broadcast', e);
       return Response.json({ error: e instanceof InputError ? e.message : `処理に失敗しました：${e.message}` }, { status: e instanceof InputError ? 400 : 500 });
     }

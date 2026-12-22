@@ -24,6 +24,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": []
+    },
+    {
+      "id": "STEP-013",
+      "title": "定期送信の順番と枠：書き込めない予約が13件以上並んでも後ろを送る／返信が多くてもクーポン付き一斉配信を進める（STEP-012 A5 の指摘1・3）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-012"]
     }
   ]
 }

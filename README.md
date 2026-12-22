@@ -58,14 +58,15 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 ### 1人あての返信・予約送信（STEP-012、migration 0012）を反映する・戻すとき
 - **反映**：**必ず先に** `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/0012_reply_media.sql` を1回だけ流し、それから `npm run deploy`。逆にすると、1人あての返信と予約送信が失敗します。
 - **前の版に戻す**：増えた列はそのままで動きますが、前の版は添付と「送信中」の行を扱えません（添付のある予約は本文だけが届くか、何も送らずに「送信済み」になります）。次の順で戻します。
-  1. 新しい返信と予約の受け付けを、データベースで止める（この間、画面の「返信する」は受け付けません。前の版に戻ると、また使えます）
+  1. 新しい受け付けと、新しく送り始めることを、データベースで止める。もう送り始めたものは最後まで進む（この間、画面の「返信する」は受け付けません。前の版に戻ると、また使えます）
      `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_reply BEFORE INSERT ON scheduled_messages WHEN NEW.retry_key IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER stop_send BEFORE UPDATE ON scheduled_messages WHEN OLD.status='waiting' AND NEW.claim IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
   2. 残りを確かめ、0 件にする
      `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at FROM scheduled_messages WHERE status='sending' OR (status='waiting' AND media IS NOT NULL)"`
      - `waiting`（添付のある予約）は、友だちの画面で取り消す
      - `sending`（結果を確認中）は画面から取り消せない。15分おきに自動で確かめるので、なくなるまで待つ（最長で約1日後に「届いたか不明」になる）
-  3. 前の版に戻す
-  4. もう一度この版を出すときは、先に `DROP TRIGGER stop_reply` を同じ方法で流す
+  3. 前の版に戻す（本文だけの予約は、前の版が時刻どおりに送る。トリガーは前の版の動きを止めない）
+  4. もう一度この版を出すときは、先に `DROP TRIGGER stop_reply` と `DROP TRIGGER stop_send` を同じ方法で流す
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。
