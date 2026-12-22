@@ -19,7 +19,7 @@ function setup() {
   s.q = (x) => env.DB.raw.prepare(x).all();
   s.exec = (x) => env.DB.raw.exec(x);
   s.engine = new Engine(env, line, () => s.now);
-  s.reply = (media, extra = {}) => handleAdmin(new Request('https://crm.example/admin/user/U1/reply', { method: 'POST', headers: { authorization: `Basic ${btoa('a:w')}` },
+  s.reply = (media, extra = {}) => handleAdmin(new Request(`https://crm.example/admin/user/U1${(extra.op || 'reply') === 'reply' ? '/reply' : ''}`, { method: 'POST', headers: { authorization: `Basic ${btoa('a:w')}` },
     body: new URLSearchParams({ op: 'reply', text: '', media: typeof media === 'string' ? media : JSON.stringify(media), ...extra }) }), env, s.engine, line);
   return s;
 }
@@ -123,4 +123,13 @@ test('返信の画面は、前の版に無い行き先（/reply）に送る。RE
   const sql = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/"(UPDATE scheduled_messages SET status='cancelled'[^"]+)"/)[1];
   assert.deepEqual([1, 2].map((id) => s.q(sql.replace('番号', id)).length), [1, 0]);
   assert.deepEqual(s.q('SELECT status FROM scheduled_messages ORDER BY id').map((r) => r.status), ['cancelled', 'waiting']);
+});
+
+test('/reply は返信だけを受け付ける。開いたときやほかの操作は、友だちの画面へ移すだけ', async () => {
+  const s = setup(), go = (init) => handleAdmin(new Request('https://crm.example/admin/user/U1/reply', { headers: { authorization: `Basic ${btoa('a:w')}` }, ...init }), s.engine.env, s.engine, s.engine.line);
+  await s.reply([IMG], { at: '2026-12-22T12:00' });
+  for (const init of [{}, { method: 'POST', body: new URLSearchParams({ op: 'unschedule', id: '1' }) }]) {
+    const res = await go(init); assert.equal(res.status, 303); assert.equal(res.headers.get('location'), '/admin/user/U1');
+  }
+  assert.equal(s.q('SELECT status FROM scheduled_messages')[0].status, 'waiting');
 });

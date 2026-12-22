@@ -62,13 +62,17 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 - **前の版に戻す**：増えた列はそのままで動きますが、前の版は予約の添付を扱えません（本文だけが届くか、何も届かずに「送信済み」になります）。次の順で戻します。
   1. 添付のある予約の、新しい受け付けを止める（添付の無い予約と、今すぐの返信は、そのまま使える）
      `npx wrangler d1 execute anchorage-line-crm --remote --command "CREATE TRIGGER IF NOT EXISTS stop_media BEFORE INSERT ON scheduled_messages WHEN NEW.media IS NOT NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END"`
-  2. 残っている、添付のある予約を確かめる
-     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, status, send_at FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL ORDER BY send_at"`
-     - `waiting` は、番号を入れて取り消す（友だちの画面からでもよい）
-       `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting' AND media IS NOT NULL RETURNING id"`（番号が1つ返れば、取り消せている）
-     - `sending` は送っている途中。前の版は `sending` の行を送らないので、残っていても戻してよい。番号を控えておき、15分たっても `sending` のままなら、届いたか分からないので、送り直す前に相手に確かめる
-  3. 2 の一覧をもう一度出して、`waiting` が無いことを確かめてから、前の版を deploy する。開いたままの返信の画面から送ると「ページが見つかりません」と出て、何も送られない（画面を開き直せば使える）
-  4. もう一度この版を出すときは、上の「反映」の確かめ（`media` があること）をしてから deploy し、新しい版に切り替わったあとで `DROP TRIGGER IF EXISTS stop_media` を同じ方法で流す
+  2. 残っている、添付のある予約を一覧に出し、**出た番号をすべて記録する**（番号・状態・送る予定の時刻・このあとどうしたか）
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, user_id, status, send_at FROM scheduled_messages WHERE status IN ('waiting','sending') AND media IS NOT NULL ORDER BY send_at"`
+  3. `waiting` を1件ずつ、番号を入れて取り消す
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "UPDATE scheduled_messages SET status='cancelled' WHERE id=番号 AND status='waiting' AND media IS NOT NULL RETURNING id"`
+     - 番号が返れば、取り消せている。**お客様に届くはずだったものなので、だれが・いつ・どう届けるか（LINE公式アカウントの管理画面から手で送る、お客様に連絡する、送らない）を持ち主と決めて、記録に書く**。友だちの画面から取り消したときも同じ
+     - 番号が返らなければ、定期実行が先に送り始めている。4 で確かめる
+  4. 2 の一覧をもう一度出す。`waiting` が残っていれば 3 に戻る。`sending` は送っている途中なので、15分待ってから、記録した番号すべての結果を確かめる
+     `npx wrangler d1 execute anchorage-line-crm --remote --command "SELECT id, status, error FROM scheduled_messages WHERE id IN (番号,番号)"`
+     - `sent` は送信済み、`error` は送れていない（3 と同じように、どう届けるかを決める）。`sending` のままなら、届いたか分からない。記録に「未確認」と担当者を書き、送り直す前に、必ずお客様に届いたかを確かめる
+  5. `waiting` が0件で、記録した番号すべてに、結果か担当者が書いてあることを確かめてから、前の版を deploy する。開いたままの返信の画面から送ると「ページが見つかりません」と出て、何も送られない（画面を開き直せば使える）
+  6. もう一度この版を出すときは、上の「反映」の確かめ（`media` があること）をしてから deploy する。**切り替わってから20分待ち**（前の版の定期実行は1回最大15分動くため。前の版が添付のある予約を取ると、添付が落ちる）、そのあと `DROP TRIGGER IF EXISTS stop_media` を同じ方法で流す
 
 ## テスト用アカウントでの検証（ステップ3）
 Webhookは1チャネルに1つなので、本番と並行運用はできません。テスト用のLINE公式アカウントを作り、そのチャネルの値で2〜5を行います。

@@ -117,9 +117,10 @@ export async function handleAdmin(req, env, engine, line) {
 
   // ---- 友だち詳細と操作 ----
   // 返信は /reply に送る。前の版にはこの行き先が無いので、開いたままの画面から送っても、添付を落とさずに 404 で断る
-  const um = p.match(/^\/admin\/user\/([\w-]+)(?:\/reply)?$/);
+  const um = p.match(/^\/admin\/user\/([\w-]+)(\/reply)?$/);
   if (um) {
     const id = um[1];
+    if (um[2] && !(req.method === 'POST' && form.op === 'reply')) return new Response(null, { status: 303, headers: { location: `/admin/user/${id}` } });
     let flash = url.searchParams.get('sent') ? '送信しました。' : url.searchParams.get('scheduled') ? '送信を予約しました。' : '';
     let draft = {};
     if (req.method === 'POST' && form.op === 'reply') {

@@ -31,6 +31,8 @@ export const REPLY_CSS = '<style>#reply textarea{box-sizing:border-box}.att{disp
 export const REPLY_CLIENT = SHARED + String.raw`
 const form = $('reply'), files = $('files'), media = C.media;
 let sending = false;
+const PAGE = form.action.replace(/\/reply$/, ''); // 友だちの画面。送れずに /reply のまま出たときも、ほかの操作やリンクはこちらに向ける
+if (/\/reply$/.test(location.pathname)) history.replaceState(null, '', PAGE);
 const LIMIT = '画像・動画は、画像URLも合わせて' + C.max + 'つまでです。', count = () => media.length + (form.image.value.trim() ? 1 : 0);
 function drawMedia() {
   const box = $('att'); box.textContent = '';
@@ -65,7 +67,7 @@ form.addEventListener('submit', (e) => {
   sending = true;
 });
 // 送ったあとに「戻る」で前の画面が出たら、開き直す（送った内容をもう一度送らないように）
-addEventListener('pageshow', (e) => { if (e.persisted && sending) location.replace(form.action.replace(/\/reply$/, '')); sending = false; });
+addEventListener('pageshow', (e) => { if (e.persisted && sending) location.replace(PAGE); sending = false; });
 addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });
 drawMedia();
 `;
