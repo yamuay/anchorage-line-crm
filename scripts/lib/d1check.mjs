@@ -2,8 +2,11 @@
 export function readOnly(text) {
   const sql = text.split('\n').filter((l) => !/^\s*--/.test(l)).join('\n').trim().replace(/;$/, '').trim();
   if (!sql) return '';
-  return /^(SELECT|WITH)\s/i.test(sql) && !sql.includes(';') && !/\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|PRAGMA|ATTACH)\s/i.test(sql) ? sql : null;
+  // 途中の注釈（-- と /*）は、命令を隠せるので通さない
+  return /^(SELECT|WITH)\s/i.test(sql) && !/;|--|\/\*/.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|PRAGMA|ATTACH|DETACH|VACUUM|REINDEX)\b/i.test(sql) ? sql : null;
 }
+// --save で書き出してよいもの
+export const SAVES = ['SELECT id,data,enabled,rev FROM scenarios', 'SELECT key,n,status,inserted FROM import_chunks', 'SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL'];
 // ID の入る結果は、理由・内容ごとの人数だけにする
 export function summary(rows) {
   if (!rows.some((r) => 'user_id' in r)) return rows[0] ?? {};

@@ -33,6 +33,9 @@ if (!list.ok) throw new Error(`一覧の取得に失敗 ${list.status}`);
 const { richmenus } = await list.json();
 console.error(`既存のリッチメニュー: ${richmenus.length}件`);
 const pick = (match) => candidates(richmenus, match);
+// 本番では、1 つでも見つからなければ、何も作らずに止まる
+const none = Object.entries(RICH_MENUS).filter(([, d]) => !pick(d.match).length).map(([k]) => k);
+if (tf > 0 && none.length) { console.error(`見つからないメニューがあるため、何も作らずに止めました: ${none.join('、')}`); process.exit(1); }
 
 // プロラインのLIFF経由のリンクは解約後に開けなくなるため、転送先（r=）への直接リンクにする
 const direct = (uri) => {
@@ -75,5 +78,10 @@ for (const [key, def] of Object.entries(RICH_MENUS)) {
   console.error(`○ ${key}: ${src.richMenuId} → ${created.richMenuId}`);
 }
 const of = process.argv.indexOf('--out');
-if (of > 0) { writeFileSync(process.argv[of + 1], `${sql.join('\n')}\n`); console.error(`${sql.length} 件を ${process.argv[of + 1]} に書きました`); } else console.log(sql.join('\n'));
+if (of > 0) {
+  const f = process.argv[of + 1], pairs = sql.map((l) => l.match(/VALUES (\(.*\));$/)[1]);
+  writeFileSync(f, `${sql.join('\n')}\n`);
+  // D1 に登録したあとの確認（d1-check.mjs で動かす）。予定と一致が同じ数なら、登録できている
+  writeFileSync(f.replace(/(\.sql)?$/, '-check.sql'), `SELECT ${pairs.length} AS 予定, (SELECT COUNT(*) FROM richmenus WHERE (key,rich_menu_id) IN (VALUES ${pairs.join(',')})) AS 一致;\n`);
+  console.error(`${sql.length} 件を ${process.argv[of + 1]} に書きました`); } else console.log(sql.join('\n'));
 if (defaultId) console.error(`\n切替日に既定メニューを変えるとき: node scripts/set-default-menu.mjs ${defaultId}`);

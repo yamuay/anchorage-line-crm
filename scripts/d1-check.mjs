@@ -3,15 +3,18 @@
 //     check.sql・check-start.sql は数をそのまま出す。check-last.sql・tried.sql は人の ID が入るので、画面には人数だけを出し、中身は <ファイル>.json に書く
 //   書き出し:   node scripts/d1-check.mjs --save import-data/scenarios.json "SELECT id,data,enabled,rev FROM scenarios"
 //     画面には行数だけを出す。ファイルの形は wrangler の --json と同じ
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
-import { readOnly, summary } from './lib/d1check.mjs';
+import { readOnly, SAVES, summary } from './lib/d1check.mjs';
 
 const args = process.argv.slice(2), save = args[0] === '--save' ? args[1] : null, file = save ? null : args[0], die = (m) => { console.error(m); process.exit(1); };
 if (save ? !args[2] : !file) die('使い方はこのファイルの先頭を見てください');
-const sql = readOnly(save ? args[2] : readFileSync(file, 'utf8')), people = file && ['check-last.sql', 'tried.sql'].includes(basename(file));
-if (sql === '' && basename(file || '') === 'check-last.sql') { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
+if (save && !SAVES.includes(args[2])) die('--save で書き出せるのは、手順書にある 3 つの SQL だけです');
+const text = save ? args[2] : readFileSync(file, 'utf8'), sql = readOnly(text), people = file && ['check-last.sql', 'tried.sql'].includes(basename(file));
+// 失敗したときに、前の結果を今の結果とまちがえないように、先に消す
+if (save || people) rmSync(save || `${file}.json`, { force: true });
+if (sql === '' && people && text.includes('確かめる人はいません')) { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
 if (!sql) die('読むだけの SQL ではないため、動かしません（4-start.sql などは wrangler の --file で流す）');
 let rows;
 try {

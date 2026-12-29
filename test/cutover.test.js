@@ -60,7 +60,8 @@ test('切替: テスト用データだけを消し、保留のままでは送ら
   now = jst('2027-01-06T18:02'); await e.processDue(); assert.equal(pushed.length, 0);
   await e.enroll(U(1), '44'); assert.equal((await q('SELECT * FROM enrollments')).length, 2); // 保留中は二重登録しない
   await e.stopScenario(U(2), '44');
-  run('4-start.sql'); await e.processDue(); await e.processDue(); assert.deepEqual(pushed, [U(1)]);
+  const last = buildCutover(data, convertAll(data), { until: STOP, menus: { [U(2)]: 'prospect_join', [U(1)]: '知らない' }, now: now + 1, first: { now: c.run, held: c.held, state: c.state } }).files;
+  DB.raw.exec(last['last-users.sql']); DB.raw.exec(last['4-start.sql']); await e.processDue(); await e.processDue(); assert.deepEqual(pushed, [U(1)]);
   run('stop.sql'); now += 30 * 86400e3; await e.processDue(); assert.equal(pushed.length, 1);
   await e.upsertUser(U(9), { display_name: '切替後の人' }); run('1-clear-test.sql'); assert.equal((await q('SELECT * FROM users')).length, 4);
 });
@@ -87,16 +88,18 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
   const dir = mkdtempSync(join(tmpdir(), 'menus-')), w = (f, x) => { writeFileSync(join(dir, f), typeof x === 'string' ? x : JSON.stringify(x)); return join(dir, f); };
   // LINE への通信は偽物。a は合っている、b は違う、c は朝の控えのあとの友だち
   const mock = w('mock.mjs', `import { appendFileSync } from 'node:fs'; globalThis.setTimeout = (f) => queueMicrotask(f);
-    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1' };
+    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1' }; let def = 'richmenu-5';
     globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('https://api.line.me/v2/bot/', ''), m = o.method || 'GET'; if (m !== 'GET') appendFileSync(${JSON.stringify(join(dir, 'log'))}, m + ' ' + p + ' ' + (o.body || '') + '\\n');
       const j = (b, status = 200) => Response.json(b, { status }); if (p === 'info') return j({ basicId: '@bqy7929t', premiumId: '@anchoragekick' });
       if (p.startsWith('followers')) return j({ userIds: ['a', 'b', 'c'] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
-      if (p.startsWith('richmenu/bulk')) return j({}, 202); if (/^user\\/\\w\\/richmenu/.test(p)) return j({ richMenuId: now[p[5]] }); return j({}); };`);
+      if (p.startsWith('richmenu/bulk')) { if (!process.env.STUCK) for (const x of JSON.parse(o.body).userIds) now[x] = null; return j({}, 202); }
+      if (p.startsWith('user/all/richmenu')) { if (m === 'POST') def = p.split('/').at(-1); if (m === 'DELETE') def = null; return def ? j({ richMenuId: def }) : j({}, 404); } if (/^user\\/\\w\\/richmenu/.test(p)) return now[p[5]] ? j({ richMenuId: now[p[5]] }) : j({}, 404); return j({}); };`);
   const token = w('t.json', { LINE_SOURCE_ACCESS_TOKEN: 'x' }), keys = Object.keys(RICH_MENUS);
-  const go = (...a) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', a[0], token, ...a.slice(1), '--yes'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return readFileSync(join(dir, 'log'), 'utf8').trim().split('\n'); };
+  const go = (...a) => { const want = process.env.STUCK ? 1 : 0; w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', a[0], token, ...a.slice(1), '--yes'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }); assert.equal(r.status, want, r.stdout + r.stderr); return readFileSync(join(dir, 'log'), 'utf8').trim().split('\n'); };
   try {
     const ids = w('ids.sql', keys.map((k, i) => `INSERT INTO richmenus (key, rich_menu_id) VALUES ('${k}', 'richmenu-${i + 1}');`).join('\n'));
     assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    process.env.STUCK = '1'; go('--rollback', '--original', join(dir, 'o.json')); // 受け付けられても外れていなければ、失敗にする
+  } finally { delete process.env.STUCK; rmSync(dir, { recursive: true, force: true }); }
 });

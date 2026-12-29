@@ -161,7 +161,7 @@
 - アクセストークンの「再発行」は**押さないでください**。今のトークンが使えなくなり、プロラインに戻せなくなります
 
 ### 手順4 リッチメニューを用意する（Claude、約15分）
-CRM用のメニューを本番アカウントに作ります。今のメニューは消しません。
+CRM用のメニューを本番アカウントに作り、そのIDをCRMに登録します。今のメニューは消しません。**登録の確認が済むまで、手順5へ進みません。**
 
 ### 手順5 Webhookを切り替える（あなた、約5分）
 ここで、お客様からのメッセージの届け先がプロラインからCRMに変わります。
@@ -202,7 +202,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
    - 終わったら、直した人数をあなたに伝える
 3. 全員のリッチメニューをCRM用に切り替える。**切り替えの直前に、CRMから今のメニューを書き出して使う**（Webhookを変えたあとにCRMがメニューを変えた人を、古いものに戻さないため）
 4. **始めてよいかを決める。** 配信は夕方17:45ごろからなので、**17:30までに**1〜3が終わらなければ、始めずにあなたと相談する。ここまでは、CRMからシナリオを1通も送っていないので、プロラインに戻しても二重になりません
-5. 保留を解除し（2回目のフォルダの `4-start.sql`。12/19時点では70人が配信途中でした）、`check-start.sql` で「停止中 1、この回の印 1、理由の分からないもの 0、位置がちがうもの 0、残った保留 0」を確かめ、「手で止めた」が1人ずつ決めた数と同じことも確かめてから、「設定」で「配信を再開する」を押す。保留が残っていると、再開のボタンは断ります
+5. 保留を解除し（2回目のフォルダの `4-start.sql`。12/19時点では70人が配信途中でした）、`check-start.sql` で「停止中 1、この回の印 1、最後の差分 1、理由の分からないもの 0、位置がちがうもの 0、残った保留 0」を確かめ、「手で止めた」が1人ずつ決めた数と同じことも確かめてから、「設定」で「配信を再開する」を押す。保留が残っていると、再開のボタンは断ります
    - 残っていたら、`4-start.sql` をもう一度流して確かめ直す（何度流しても同じ）。数が合わないときは再開しない
 
 ### 手順8 店舗のQRコードを差し替える（あなた）
@@ -326,6 +326,10 @@ node scripts/d1-check.mjs import-data/cutover/check.sql
 
 # 5. 本番のメニューを作り、D1に登録
 node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> --out import-data/richmenus.sql
+#    ★ Webhook を変える前に、必ず D1 に登録する（忘れると、CRM がお客様のメニューを変えられない。記録だけは「変わった」になる）
+npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/richmenus.sql
+node scripts/d1-check.mjs import-data/richmenus-check.sql
+#    「予定」と「一致」が同じ数でなければ、先へ進まない
 
 # 6. 動作確認の後（「停止中」のまま）：もう一度書き出す（run({ fresh: true })）
 node scripts/link-menus.mjs --read <トークンの一時ファイル> --out import-data/menus-last
@@ -345,8 +349,7 @@ node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users 
 #    → 17:30 までに終わったか、始めてよいかを決める
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/4-start.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-start.sql
-#    まちがえて先に 4-start.sql を流したら、「停止中」のまま、Ryota の許可を得て、その回の始まったものを保留に戻してから続ける（停止中なので、まだ1通も送っていない）:
-#      UPDATE enrollments SET status='held' WHERE status='active' AND created_at=<4-start.sql に書いてある番号>;
+#    4-start.sql は、last-users.sql が終わっていないとエラーで止まる。朝のフォルダには作らない
 #    → 管理画面で「配信を再開する」
 
 # 元に戻すとき：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に node scripts/d1-check.mjs import-data/cutover-last/tried.sql で送った分の一覧（まだ最後の差分を作っていなければ import-data/cutover の tried.sql）

@@ -73,15 +73,6 @@ WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)
   const start = new Map();
   for (const h of [...(first?.held || []), ...held]) { const k = `${h.user_id} ${h.scenario}`; if (!start.has(k) || start.get(k).step > h.step) start.set(k, h); }
   const files = {
-    // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、理由の分からないもの 0、残った保留 0 でなければ再開しない
-    'check-start.sql': `WITH ${HELD}
-SELECT ${counts},
-  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
-  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
-  (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
-  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
-    // この回に入れた人だけを始める
-    '4-start.sql': `${guard}UPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
     // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った・送ったかもしれない分の一覧。
     // 送る前に位置を進めるので、始めの位置から今の位置までのうち「送信済み」の記録が無い通は、すべて「不明」（処理が途中で切れた・応答や記録が無かった）。
     // 通は番号で比べる。「編集されたシナリオ」が 0 でないときは、番号がずれているので、この一覧だけで決めない
@@ -94,7 +85,7 @@ UNION SELECT e.user_id, e.scenario||'#'||n.i, '不明' FROM enrollments e LEFT J
   WHERE e.created_at>=${run} AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||n.i AND v.at>=e.created_at
     AND NOT EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=e.user_id AND x.scenario=e.scenario AND x.id>e.id AND x.created_at<=v.at))
 UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${run} AND detail LIKE '%#%:%'
-UNION SELECT user_id, 'ルール'||detail, '要確認' FROM events WHERE kind='rule' AND at>=${run}
+UNION SELECT user_id, 'ルール'||substr(detail,1,instr(detail||' ',' ')-1), '要確認' FROM events WHERE kind='rule' AND at>=${run}
 UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${run})
 SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集されたシナリオ FROM scenarios WHERE updated_at>=${run}) s LEFT JOIN tried t ON 1 ORDER BY t.結果, t.user_id;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
@@ -110,6 +101,7 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
     const look = [...new Set([...more.map((u) => u.user_id), ...first.held.map((h) => h.user_id), ...held.map((h) => h.user_id)])].filter((id) => state[id]);
     const people = [...look.map((id) => `('${id}',0)`), ...gone.map((id) => `('${id}',1)`)];
     const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
+    const done = `EXISTS (SELECT 1 FROM flags WHERE name='cutover_done' AND value='${now}')`;
     return { ...base, more, gone, files: {
       'last-users.sql': [
         guard,
@@ -124,7 +116,7 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
         ]; }),
         // 1 回目の保留は、位置が変わった・続きが無くなった・結び付かなくなった人もいるので、いったん全部消して 2 回目の内容を入れる（手で止めたものは戻らない）
         `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')};\n`,
-        hold,
+        hold, `INSERT OR REPLACE INTO flags (name,value) VALUES ('cutover_done','${now}');\n`,
       ].join(''),
       // 1 人ずつ決める人（読むだけ）
       'check-last.sql': people.length ? `WITH ${HELD},
@@ -134,6 +126,16 @@ SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' E
   ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
   ${list('held', '')} AS プロラインの続き
 FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
+      // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、理由の分からないもの 0、残った保留 0 でなければ再開しない
+      'check-start.sql': `WITH ${HELD}
+SELECT ${counts},
+  ${done} AS 最後の差分,
+  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
+  (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
+      // この回に入れた人だけを始める。last-users.sql が最後まで終わっていなければ、エラーで止まる
+      '4-start.sql': `${guard}SELECT json(CASE WHEN ${done} THEN '{}' ELSE '最後の差分を流していません' END) AS 確認;\nUPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
       ...files,
     } };
   }

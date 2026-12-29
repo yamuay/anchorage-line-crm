@@ -21,10 +21,11 @@
 - **Codex 呼び出し**: STEP-016-A5（5/10、`e18f505`、パッチ SHA-256 `ce8c67810230ef316b57a31d215be84f1827c931c8beb6e8fc7ba73506b40714`）FAIL（P0 0・P1 6・P2 2）。要約と対応は `review_feedback/STEP-016_A5_summary.md`
 - **Codex 呼び出し**: STEP-016-A6（6/10、`71473f6`、パッチ SHA-256 `2a1d4a9fad1facabafc4ec0605743cf1ca37ea5468549740756b6743dce9ce5f`）FAIL（P0 0・P1 6・P2 3）。要約と対応は `review_feedback/STEP-016_A6_summary.md`
 - **Codex 呼び出し**: STEP-016-A7（7/10、`fe609ee`、パッチ SHA-256 `0f014af72c7884b66b15d762b64feec875d21354f9e622543d40da1c555b727e`）FAIL（P0 0・P1 4・P2 2）。要約と対応は `review_feedback/STEP-016_A7_summary.md`
+- **Codex 呼び出し**: STEP-016-A8（8/10、`f9d2751`、パッチ SHA-256 `0173d60c2e013035823e43ed20599a175413a42c8fe54b49969896baf3c5cc6f`）FAIL（P0 0・P1 4・P2 3）。要約と対応は `review_feedback/STEP-016_A8_summary.md`
 - **最後の差分の考え方を変えた**: 保留は、2 回目の書き出しの内容で入れ直す。CRM が先に動かした人と、2 回目の書き出しにいない人は自動で直さず、一覧に出して 1 人ずつ決める
 - **`--again`（もう一度の切替）を外した**: この PR の途中で Claude が足したもの。1/6 には使わず、直すたびに漏れが見つかるため。もう一度切り替えるときは、その時に手順を作り、Ryota の許可まで配信を始めない
-- **PASS**: `npm test` 133 件（Linux、Node 22、A7 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES、WITH RECURSIVE、5 つの UNION）が動くこと（お客様の表を読まない SELECT 2 回）。A6 の修正で足した書き方（確認の SQL 2 つと、別の回を止めるエラー）も、存在しない ID だけを使う SELECT 3 回で動いた。書き込む SQL は本番で動かしていない
-- **NOT RUN**: A7 の修正の Codex レビュー（A8）、メニューの切り替え・切り戻しを本番の LINE で動かすこと、`scripts/d1-check.mjs` を本番 D1 につないで動かすこと、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
+- **PASS**: `npm test` 133 件（Linux、Node 22、A8 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES、WITH RECURSIVE、5 つの UNION）が動くこと（お客様の表を読まない SELECT 2 回）。A6 の修正で足した書き方（確認の SQL 2 つと、別の回を止めるエラー）も、存在しない ID だけを使う SELECT 4 回で動いた。書き込む SQL は本番で動かしていない
+- **NOT RUN**: A8 の修正の Codex レビュー（A9）、メニューの切り替え・切り戻しを本番の LINE で動かすこと、`scripts/d1-check.mjs` を本番 D1 につないで動かすこと、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
 - **自分の解釈で決めたこと**: (1) 停止中も、1 人あてに予約した返信・お客様への自動返信・スタッフの返信は止めない (2) 止めても位置と予約の時刻は残す (3) 書き出しは、合わないときに保存を止める側に倒す
 - **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) この版を本番に反映してよいか
 

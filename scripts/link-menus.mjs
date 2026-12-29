@@ -97,5 +97,8 @@ if (defaultId) { const r = await api('POST', `user/all/richmenu/${defaultId}`); 
 await new Promise((s) => setTimeout(s, 15000));
 const want = new Map(groups.flatMap(([id, us]) => us.map((u) => [u, id]))), { got, failed } = await currentMenus(want.keys());
 const ok = [...want].filter(([u, id]) => got[u] === id).length;
-console.log(JSON.stringify({ 反映を確認: ok, 未反映: want.size - ok, 確認できず: failed, 失敗したリクエスト: bad }));
-process.exit(bad || ok < want.size ? 1 : 0);
+// 外した人と既定のメニューも読み直す
+const off = await currentMenus(unlink), still = unlink.filter((u) => off.got[u] !== null).length;
+const def = await api('GET', 'user/all/richmenu'), defOk = defaultId ? def.status === 200 && def.body.richMenuId === defaultId : def.status === 404;
+console.log(JSON.stringify({ 反映を確認: ok, 未反映: want.size - ok, 外れていない人: still, 既定のメニュー: defOk ? '合っている' : '違う', 確認できず: failed + off.failed, 失敗したリクエスト: bad }));
+process.exit(bad || ok < want.size || still || !defOk ? 1 : 0);
