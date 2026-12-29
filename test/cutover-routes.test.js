@@ -163,7 +163,8 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   assert.deepEqual((await e.DB.prepare(g['check-last.sql']).all()).results.map((r) => [r.user_id, r.理由, !!r.今の保留, !!r.CRMで進行中, !!r.プロラインの続き]).sort(), [[U[3], 'CRMが先に動かした', true, false, true], [U[4], 'CRMが先に動かした', false, true, true], [U[5], '2回目の書き出しにいない', false, false, false]]);
   const start = async (o) => { const r = await one(g['check-start.sql']); for (const [k, v] of Object.entries(o)) assert.equal(r[k], v, k); };
   await start({ 最後の差分: 1, 停止中: 1, この回の印: 1, 保留の予定: 5, 入った: 4, ブロック中か未登録: 0, CRMが先に動かした人の分: 1, 理由の分からないもの: 0, 位置がちがうもの: 0, 残った保留: 4 });
-  run(`UPDATE enrollments SET step=step+1 WHERE user_id='${U[1]}'`); await start({ 位置がちがうもの: 1 }); run(g['last-users.sql']); await start({ 位置がちがうもの: 0 });
+  run(`UPDATE enrollments SET step=step+1 WHERE user_id='${U[1]}'`); await start({ 位置がちがうもの: 1 }); run(g['last-users.sql']); await start({ 位置がちがうもの: 0, 同じシナリオの重複: 0 });
+  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) SELECT user_id,scenario,0,1,'active',9 FROM enrollments WHERE user_id='${U[1]}'`); await start({ 同じシナリオの重複: 1 }); run('DELETE FROM enrollments WHERE created_at=9');
   // 作り直した別の「最後の差分」と、始めたあとに流したものは、エラーで止まる
   assert.throws(() => run(two2['last-users.sql'])); run(g['4-start.sql']); assert.throws(() => run(g['last-users.sql'])); run(`UPDATE enrollments SET status='held' WHERE status='active' AND created_at=${now}`);
   // 1 人を手で止めて始める。手で止めたものは、もう一度流しても戻らない

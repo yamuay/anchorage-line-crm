@@ -54,19 +54,19 @@ if (mode === '--read') {
   const out = opt('--out'); if (!out) die('--out を指定してください');
   // 切り戻しの控えを、あとから読んだもので上書きしない
   if (existsSync(join(out, 'original.json'))) die(`${out} には、もう控えがあります。別のフォルダを指定してください`);
-  let ids = await followers();
   const list = await api('GET', 'richmenu/list'); if (list.status !== 200) die(`メニューの一覧を取得できませんでした（${list.status}）`);
   const def = await api('GET', 'user/all/richmenu');
   if (![200, 404].includes(def.status)) die(`既定のメニューを取得できませんでした（${def.status}）`); // 404 は「既定なし」
-  const keys = keyById(list.body.richmenus), { got, failed } = await currentMenus(ids);
-  // 読んでいる間に友だちになった人も読む
-  for (let i = 0; i < 5; i++) {
-    const more = (await followers()).filter((u) => !(u in got)); if (!more.length) break;
-    const r = await currentMenus(more); Object.assign(got, r.got); if (r.failed) die('メニューを読めない人がいるため、控えを作っていません。もう一度実行してください');
+  const keys = keyById(list.body.richmenus), got = {};
+  // 読んでいる間に友だちになった人と、読めなかった人も読む。最後に一覧を見直して、読めていない人が 0 人になったときだけ控えを作る
+  // （読めない人がいる控えで元に戻すと、その人の個別の設定を外してしまう）
+  let rest = await followers();
+  for (let i = 0; i < 6 && rest.length; i++) {
+    Object.assign(got, (await currentMenus(rest)).got);
+    rest = (await followers()).filter((u) => !(u in got));
   }
-  ids = Object.keys(got);
-  // 読めない人がいる控えで元に戻すと、その人の個別の設定を外してしまうので、控えを作らない
-  if (failed) die(`メニューを読めない人が ${failed} 人いるため、控えを作っていません。もう一度実行してください`);
+  if (rest.length) die(`メニューを読めない人が ${rest.length} 人いるため、控えを作っていません。もう一度実行してください`);
+  const ids = Object.keys(got);
   const menus = {}; for (const [u, id] of Object.entries(got)) if (keys[id]) menus[u] = keys[id];
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'menus.json'), JSON.stringify(menus));

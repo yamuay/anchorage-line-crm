@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,10 +88,10 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
   const dir = mkdtempSync(join(tmpdir(), 'menus-')), w = (f, x) => { writeFileSync(join(dir, f), typeof x === 'string' ? x : JSON.stringify(x)); return join(dir, f); };
   // LINE への通信は偽物。a は合っている、b は違う、c は控えのあとの友だち（CRM のメニュー）、d は控えのあとにプロラインがメニューを付けた友だち
   const mock = w('mock.mjs', `import { appendFileSync } from 'node:fs'; globalThis.setTimeout = (f) => queueMicrotask(f);
-    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1', d: 'richmenu-9' }; let def = 'richmenu-5';
+    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1', d: 'richmenu-9' }; let def = 'richmenu-5', asked = 0, bad = 1;
     globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('https://api.line.me/v2/bot/', ''), m = o.method || 'GET'; if (m !== 'GET') appendFileSync(${JSON.stringify(join(dir, 'log'))}, m + ' ' + p + ' ' + (o.body || '') + '\\n');
       const j = (b, status = 200) => Response.json(b, { status }); if (p === 'info') return j({ basicId: '@bqy7929t', premiumId: '@anchoragekick' });
-      if (p.startsWith('followers')) return j({ userIds: ['a', 'b', 'c', 'd'] }); if (p === 'richmenu/list') return j({ richmenus: [{ richMenuId: 'richmenu-1', name: 'crm-x' }, { richMenuId: 'richmenu-9', name: 'pl' }] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
+      if (p.startsWith('followers')) return j({ userIds: process.env.GROW ? [...'abcdefghijklmnop'].slice(0, ++asked) : ['a', 'b', 'c', 'd'] }); if (process.env.FLAKY && p === 'user/a/richmenu' && bad-- > 0) return j({}, 400); if (p === 'richmenu/list') return j({ richmenus: [{ richMenuId: 'richmenu-1', name: 'crm-x' }, { richMenuId: 'richmenu-9', name: 'pl' }] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
       if (p.startsWith('richmenu/bulk')) { if (!process.env.STUCK) for (const x of JSON.parse(o.body).userIds) now[x] = null; return j({}, 202); }
       if (p.startsWith('user/all/richmenu')) { if (m === 'POST') def = p.split('/').at(-1); if (m === 'DELETE') def = null; return def ? j({ richMenuId: def }) : j({}, 404); } if (/^user\\/\\w\\/richmenu/.test(p)) return now[p[5]] ? j({ richMenuId: now[p[5]] }) : j({}, 404); return j({}); };`);
   const token = w('t.json', { LINE_SOURCE_ACCESS_TOKEN: 'x' }), keys = Object.keys(RICH_MENUS);
@@ -101,6 +101,10 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
     process.env.STUCK = '1'; go('--rollback', '--original', join(dir, 'o.json')); // 受け付けられても外れていなければ、失敗にする
+    // 控え: 1 人が一度読めなくても読み直す。友だちが増え続けて読み終わらないときは、作らない
+    const read = (k, out) => { const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--read', token, '--out', join(dir, out)], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, [k]: '1' } }); return [r.status, existsSync(join(dir, out, 'original.json'))]; };
+    assert.deepEqual(read('FLAKY', 'm1'), [0, true]); assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, 'm1', 'original.json'), 'utf8')).users).sort(), ['a', 'b', 'c', 'd']);
+    assert.deepEqual(read('GROW', 'm2'), [1, false]);
   } finally { delete process.env.STUCK; rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -108,4 +112,28 @@ test('再開位置: 止める作業の間に予定が来た人は、「止まっ
   const room = [sent('53', 0, '2026-12-30T08:40')], start = jst('2027-01-06T08:20'), end = jst('2027-01-06T09:15'); // 53 番の 2 通目の予定は 08:40
   assert.deepEqual(resumePoints(room, end), []); assert.equal(resumePoints(room, end, start).length, 1);
   assert.deepEqual(resumePoints([sent('53', 0, '2026-12-30T07:40')], end, start), []); // 止め始める前から過ぎていた人は、これまでどおり外す
+});
+
+test('確かめる人の一覧: 止め始めた日の 0:00 からのボタン・申込みと、止めている間の友だち追加を漏らさない', () => {
+  const from = jst('2027-01-06T08:20'), until = jst('2027-01-06T09:00'), m = (created_at, o = {}) => ({ message_type: 'text', content: 'x', created_at, ...o }), i = { reply_to: 1 };
+  const old = sent(44, 0, '2027/01/05 18:01:00'), rooms = {
+    a: [old, m('2027/01/06 08:45:00', i)], b: [m('2027/01/06 08:45:00', i)], // 止めている間の申込みと、友だち追加
+    c: [old, m('2027/01/06 07:00:00')], d: [old, m('2027/01/05 23:59:59', i)], // 朝にボタンを押し、答えだけが残る人。前の日の人は出さない
+    e: [sent(44, 0, '2027/01/06 08:30:00')], f: [old, m('2027/01/06 00:00:00', i)] }; // シナリオの通だけの人は、再開位置で分かる
+  const d = { contacts: Object.keys(rooms).map((id, n) => ({ id, displayName: id, is_follow: true, profile_url: pic(n + 1), tags: [] })), rooms };
+  assert.deepEqual(buildCutover(d, convertAll(d), { until, from, now: until + 1 }).late.map((x) => [x.id, x.新しい友だち, x.止め始める前だけ, x.再開するシナリオ]), [['a', false, false, '44'], ['b', true, false, ''], ['c', false, true, '44'], ['f', false, true, '44']]);
+});
+
+test('シナリオの登録: 確かめてから登録するまでの間に切替の SQL が保留を入れても、二重にならない', async () => {
+  const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} });
+  await e.upsertUser(U(1), {});
+  const prepare = e.db.prepare.bind(e.db); let n = 0;
+  e.db.prepare = (q) => { if (/^INSERT INTO enrollments/.test(q) && !n++) DB.raw.exec(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U(1)}','21',2,1,'held',1)`); return prepare(q); };
+  assert.equal(await e.enroll(U(1), '21'), true); assert.equal(n, 1);
+  assert.deepEqual((await DB.prepare('SELECT step, status FROM enrollments').all()).results.map((x) => Object.values(x)), [[2, 'held']]);
+});
+
+test('d1-check --save: SQL を書き忘れたときも、前の結果を残さない', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'save-')), f = join(dir, 'x.json'); writeFileSync(f, '[]');
+  try { assert.equal(spawnSync(process.execPath, ['scripts/d1-check.mjs', '--save', f], { cwd: new URL('..', import.meta.url) }).status, 1); assert.ok(!existsSync(f)); } finally { rmSync(dir, { recursive: true, force: true }); }
 });

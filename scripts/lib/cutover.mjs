@@ -1,6 +1,6 @@
 // 切替当日のSQLを組み立てる（通信も書き込みもしない）
 import { directionOf, lineIdOf, timeOf, toSql } from './proline.mjs';
-import { resumePoints } from './resume.mjs';
+import { resumePoints, STEP_OF } from './resume.mjs';
 import { STORES } from '../../src/config/content.js';
 import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
 import { SWITCH_SQL } from '../../src/stop.js';
@@ -33,11 +33,13 @@ export function buildCutover(data, r, { until, from = until, idMap = {}, menus =
       if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
     }
   }
-  // プロラインを止めたあと（止めた秒ちょうどを含む）に動きがあった人と、履歴が 1 件も無い人（友だちになっただけで、あいさつが届いていないおそれ）。再開位置の計算には入らないので、配信を始める前に1人ずつ確かめる
+  // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
+  // そのため、止め始めた日の 0:00（日本時間）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
+  const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST;
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
-    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < until));
+    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));
     const none = !data.rooms?.[c.id]?.length;
-    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
+    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 止め始める前だけ: !none && room.every((m) => timeOf(m) < from), 再開するシナリオ: held.filter((h) => h.user_id === (lineIdOf(c.profile_url) || idMap[c.id])).map((h) => h.scenario).join('、'), 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
   });
   const t = Number(until), ID = /^U[0-9a-f]{32}$/;
   for (const h of held) if (!ID.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');
@@ -127,10 +129,11 @@ SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' E
   ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
   ${list('held', '')} AS プロラインの続き
 FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
-      // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、理由の分からないもの 0、残った保留 0 でなければ再開しない
+      // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、同じシナリオの重複 0、理由の分からないもの 0、位置がちがうもの 0、残った保留 0 でなければ再開しない
       'check-start.sql': `WITH ${HELD}
 SELECT ${counts},
   ${done} AS 最後の差分,
+  (SELECT COUNT(*) FROM (SELECT 1 FROM enrollments WHERE status IN ('held','active') GROUP BY user_id, scenario HAVING COUNT(*)>1)) AS 同じシナリオの重複,
   (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
   (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
   (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,

@@ -13,7 +13,7 @@
 //   check.sql         3-held.sql のあとの確認（読むだけ）。保留の数が予定と違う・前の回の続きが残っているときは進まない
 //   tried.sql         切り戻しで、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った分と、送れたか分からない分の一覧
 //   stop.sql          元に戻すとき用。管理画面の「配信をすべて止める」と同じ（シナリオ・一斉配信・ルールの自動メッセージを止める）
-//   late.json         プロラインを止めたあとに動きがあった人と、履歴が 1 件も無い人（名前とIDが入る。画面には人数だけ）。配信を始める前に1人ずつ確かめる
+//   late.json         1人ずつ確かめる人。止め始めた日の 0:00 からシナリオの通以外の動きがあった人、止め終わったあとに動きがあった人、履歴が 1 件も無い人（名前とIDが入る。画面には人数だけ）。配信を始める前に1人ずつ確かめる
 //   当日の 2 回目（最後の差分）は、--since <最初に作ったフォルダ> を付ける。できるもの:
 //     last-users.sql  1 回目のあとに増えた人・変わった人を直し、保留を 2 回目の内容で入れ直す（CRM が先に動かした人は変えない）
 //     check-last.sql  1人ずつ決める人（読むだけ）。CRM が先に動かした人と、2 回目の書き出しにいない人
@@ -50,7 +50,7 @@ console.log(JSON.stringify({
   タグ: r.tags.length, メニュー: count(c.users.filter((u) => !u.blocked), (u) => u.rich_menu || '未決定'),
   再開する人: new Set(c.held.map((h) => h.user_id)).size, 再開するシナリオ: count(c.held, (h) => h.scenario),
   ...(first ? { 最初の回のあとに増えた人と変わった人: c.more.length, 今回の書き出しにいない人: c.gone.length } : {}),
-  停止後に動きがあった人: c.late.filter((x) => !x.履歴なし).length, うち新しい友だち: c.late.filter((x) => x.新しい友だち && !x.履歴なし).length, 履歴が1件も無い人: c.late.filter((x) => x.履歴なし).length,
+  当日に動きがあった人: c.late.filter((x) => !x.履歴なし).length, うち止め始める前だけ: c.late.filter((x) => x.止め始める前だけ).length, うち新しい友だち: c.late.filter((x) => x.新しい友だち && !x.履歴なし).length, 履歴が1件も無い人: c.late.filter((x) => x.履歴なし).length,
   IDがなく再開できない人: c.noId, 店舗が未決定のメンバー: c.users.filter((u) => u.member && !u.blocked && !u.store).length,
 }, null, 2));
 if (c.off.length) console.error(`注意: 停止中のシナリオがあります（番号 ${c.off.join('、')}）。有効にするまで、途中の人にも送られません`);

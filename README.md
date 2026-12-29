@@ -71,7 +71,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
    npx wrangler secret put ADMIN_PASSWORD
    ```
-3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy` 
+3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy`
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql

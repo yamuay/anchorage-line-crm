@@ -153,8 +153,11 @@ export class Engine {
     for (const s of sc.stopOnStart || []) await this.stopScenario(userId, s);
     const now = this.now();
     const at = viaNext ? now : computeAt(now, sc.start, this.tz);
-    await this.db.prepare("INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) VALUES (?,?,0,?,'active',?)")
+    // 上の確認のあとに、別の処理（切替の SQL など）が同じシナリオを入れていたら、二重に入れない
+    const r = await this.db.prepare(`INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) SELECT ?1,?2,0,?3,'active',?4
+      WHERE NOT EXISTS (SELECT 1 FROM enrollments WHERE user_id=?1 AND scenario=?2 AND status IN ('active','held'))`)
       .bind(userId, scenarioId, at, now).run();
+    if (r.meta?.changes === 0) return true;
     await this.log(userId, 'enroll', scenarioId);
     return true;
   }
