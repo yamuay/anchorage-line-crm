@@ -325,6 +325,11 @@ export class Engine {
     }
     // 届いたものをトーク履歴に残す（記録に失敗しても自動応答は続ける）
     const row = incomingRow(ev);
+    // 「入会完了」の処理待ちの間に届いた申込のキーワードは、申込フォームを始めず、ふつうのメッセージとしてスタッフが見る（申込とちがう店舗に入会した人に、いらないフォームを送らないため）。
+    // キーワードのままだと「未返信」に出ないので、頭に印を付けて残す
+    const entry = ev.type === 'message' && ev.message?.type === 'text' ? KEYWORDS[ev.message.text.trim()]?.start || [] : [];
+    const joined = Object.values(STORES).some((s) => entry.includes(s.join)) && !!(await this.db.prepare(`SELECT 1 AS x FROM enrollments WHERE user_id=? AND step=0 AND status IN ('active','held') AND scenario IN (${Object.values(STORES).map((s) => `'${s.done}'`).join(',')}) LIMIT 1`).bind(userId).first());
+    if (joined && row) row.body = `［入会の処理待ち］${row.body}`;
     let isNew = true;
     try {
       if (row) {
@@ -354,7 +359,7 @@ export class Engine {
       return;
     }
     if (ev.type === 'message' && ev.message) {
-      const text = ev.message.type === 'text' ? ev.message.text.trim() : '';
+      const text = joined ? row.body.trim() : ev.message.type === 'text' ? ev.message.text.trim() : '';
       if (text) await this.log(userId, 'message', text.slice(0, 500));
       // 一致しないものには受付の返信だけ行い、管理画面の「トーク」でスタッフが対応する
       const found = text ? findKeyword(text, await keywordRules(this.db)) : null;
