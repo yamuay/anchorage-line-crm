@@ -1,7 +1,7 @@
 // プロラインの履歴から「どのシナリオの何通目まで送られたか」を読み取り、CRMで続きから再開する位置を決める（通信も書き込みもしない）
 import { SCENARIOS, computeAt } from '../../src/engine.js';
 import { REPLIES } from '../../src/config/content.js';
-import { directionOf, parseJst } from './proline.mjs';
+import { directionOf, timeOf } from './proline.mjs';
 
 // シナリオ → 各ステップのプロラインのテンプレートID（文面の照合で確認済み、2026-12-19）
 export const TEMPLATES = {
@@ -28,7 +28,7 @@ for (const r of Object.values(REPLIES)) for (const s of r.start || []) stop(s, (
 export function resumePoints(room, until) {
   const sent = [], keywords = [];
   for (const m of room) {
-    const at = parseJst(m.created_at) ?? parseJst(m.sended_at);
+    const at = timeOf(m);
     if (at == null || at > until) continue;
     const s = STEP_OF.get(m.message_template_id);
     if (s) sent.push({ at, scenario: s[0], index: s[1] });

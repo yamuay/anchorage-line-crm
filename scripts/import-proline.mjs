@@ -1,7 +1,7 @@
 // プロラインの書き出しデータをCRMに取り込む
 //   集計だけ:    node scripts/import-proline.mjs <書き出し.json> --dry-run [--match import-data/match.json] [--objects 補足.json]
 //   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする。何度でも付けられる。
-//     前の分が今回の書き出しに見つからないと止まる。理由を確かめたら、その件数を --accept-lost に付ける）
+//     前の分が今回の書き出しに見つからないと止まる。止まったときにできる「<フォルダ>-lost.json」の 1 件ずつに理由を書き、--accept-lost でそのファイルを渡す）
 //   SQLを作る:   node scripts/import-proline.mjs <書き出し.json> --out import-data/sql [--match …]
 //   履歴だけを毎日少しずつ取り込む（無料プラン用）:
 //     1. node scripts/import-proline.mjs <書き出し.json> --chunks import-data/chunks --prefix 20261219 [--match …] [--objects …]
@@ -11,7 +11,8 @@
 // 個人情報を扱うため、画面には件数だけを出す。シナリオの登録やメッセージの送信はしない。
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { IMPORT_COLS } from '../src/importer.js';
 import { chunks, convertAll, freshMessages, toSql } from './lib/proline.mjs';
 
 const args = process.argv.slice(2);
@@ -92,8 +93,17 @@ if (chunkDir) {
   // --after は何度でも付けられる（前日に先に入れた分がある場合など）
   for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.push(row);
   const { fresh, lost } = freshMessages(r.messages, prev);
-  // 前に取り込んだ履歴が今回の書き出しに無い＝書き出しが欠けているおそれ。理由を確かめた件数だけを --accept-lost で通す
-  if (lost !== Number(opt('--accept-lost') ?? 0)) die(`前に取り込んだ履歴のうち ${lost} 件が、今回の書き出しに見つかりません（消された・書き換わった・書き出しが欠けている）。ファイルは作っていません。理由を確かめてから、問題なければ --accept-lost ${lost} を付けてください`);
+  // 前に取り込んだ履歴が今回の書き出しに無い＝書き出しが欠けているおそれ。1 件ずつ理由を書いたものだけを --accept-lost で通す
+  const accepted = opt('--accept-lost') ? new Set(JSON.parse(readFileSync(opt('--accept-lost'), 'utf8')).filter((x) => String(x.理由 || '').trim()).map((x) => x.key)) : new Set();
+  const left = lost.filter((k) => !accepted.has(k)), lostFile = `${chunkDir.replace(/[\\/]+$/, '')}-lost.json`;
+  if (left.length) {
+    if (existsSync(lostFile)) die(`まだ理由の無いものが ${left.length} 件あります。${lostFile} に書き足すか、古ければ消してからやり直してください`);
+    mkdirSync(dirname(lostFile), { recursive: true });
+    writeFileSync(lostFile, JSON.stringify(lost.map((key) => ({ key, 理由: '' })), null, 1));
+    die(`前に取り込んだ履歴のうち ${left.length} 件が、今回の書き出しに見つかりません（消された・書き換わった・書き出しが欠けている）。取り込みのファイルは作っていません。${lostFile} の 1 件ずつに理由を書き、--accept-lost でそのファイルを渡してください`);
+  }
+  // 総件数が分からず、前の履歴とも比べられない部屋（新しい友だちなど）。プロラインの画面で確かめるまで、配信を始めない
+  const known = new Set(prev.map((row) => row[IMPORT_COLS.indexOf('ext_id')].split(':')[1])), unsure = (data.unsure || []).filter((id) => !known.has(String(id)));
   mkdirSync(chunkDir, { recursive: true });
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;
@@ -103,6 +113,8 @@ if (chunkDir) {
   writeFileSync(join(chunkDir, 'manifest.json'), JSON.stringify(list));
   writeFileSync(join(chunkDir, 'media.json'), JSON.stringify(Object.fromEntries(r.media), null, 1));
   console.log(`履歴 ${fresh.length}件を ${list.length}ファイル（${(size / 1e6).toFixed(1)}MB）に分けました`);
+  writeFileSync(join(chunkDir, 'unsure.json'), JSON.stringify(unsure));
+  console.log(`全部読めたか確かめられない部屋: ${unsure.length}${unsure.length ? '（unsure.json。プロラインの画面で、最初と最後の1通があるかを1人ずつ確かめる）' : ''}`);
 }
 if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);
