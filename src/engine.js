@@ -334,11 +334,12 @@ export class Engine {
       const key = data.get('r');
       await this.log(userId, 'postback', ev.postback?.data || '');
       const r = knownButton(ev) && REPLIES[key];
-      // 続けて押されても、案内と通知は 10 分に 1 回だけ（記録は毎回残す）
+      // 続けて押されても、案内は 10 分に 1 回だけ（記録は毎回残す。通知の回数は notifyStaff が決める）
       const text = OLD_BUTTON.messages[0].text;
-      if (!r && row && !(await this.db.prepare("SELECT 1 AS x FROM messages WHERE user_id=? AND direction='out' AND body=? AND at>? LIMIT 1").bind(userId, text, this.now() - 10 * MIN).first())) {
+      if (!r && row) {
         const u = await this.getUser(userId);
-        try { await reply(await this.render(u, OLD_BUTTON.messages)); } finally { if (isNew) await this.notifyStaff(u, row); }
+        const told = await this.db.prepare("SELECT 1 AS x FROM messages WHERE user_id=? AND direction='out' AND body=? AND at>? LIMIT 1").bind(userId, text, this.now() - 10 * MIN).first();
+        try { if (!told) await reply(await this.render(u, OLD_BUTTON.messages)); } finally { if (isNew) await this.notifyStaff(u, row); }
       }
       if (r) {
         const u = await this.getUser(userId);

@@ -190,8 +190,9 @@ export function freshMessages(messages, prevRows) {
     for (const m of rest) fresh.push({ ...m, ext_id: `${k}:${++next}` });
   }
   // 名前で結び付けた相手（LINE の ID）が変わった人。前の分は、前の相手の履歴として入っている
-  const who = (list) => new Map(list.map((m) => [m.ext_id.split(':')[1], m.user_id])), was = who([...prev.values()].flat()), is = who(messages);
-  const moved = [...was].filter(([c, u]) => is.has(c) && is.get(c) !== u).map(([id, before]) => ({ id, before, after: is.get(id) }));
+  // （前の分に ID が 2 つ以上混ざることもあるので、全部と比べる。フォルダを読む順番では変わらない）
+  const is = new Map(messages.map((m) => [m.ext_id.split(':')[1], m.user_id])), was = new Set([...prev.values()].flat().map((m) => `${m.ext_id.split(':')[1]} ${m.user_id}`));
+  const moved = [...was].map((x) => x.split(' ')).filter(([id, before]) => is.has(id) && is.get(id) !== before).map(([id, before]) => ({ id, before, after: is.get(id) }));
   return { fresh, lost, moved };
 }
 

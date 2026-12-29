@@ -29,6 +29,6 @@ if (save) { writeFileSync(save, JSON.stringify([{ results: rows }])); console.lo
 // 数を出す SQL と切り戻しの一覧は、かならず 1 行以上ある。0 行でよいのは check-last.sql と moved.sql だけ
 if (!rows.length && !['check-last.sql', 'moved.sql'].includes(basename(file))) die('結果が 0 行でした。確認は終わっていないので、先へ進まない');
 // 1 人ずつ決めるときに見くらべる、書き出しから決めた店舗とタグを並べる
-if (basename(file) === 'check-last.sql') { const plan = JSON.parse(readFileSync(join(dirname(file), 'plan.json'), 'utf8')); for (const r of rows) r.プロラインの店舗とタグ = plan[r.user_id] ?? null; }
+if (basename(file) === 'check-last.sql') { const plan = JSON.parse(readFileSync(join(dirname(file), 'plan.json'), 'utf8')); for (const r of rows) { r.プロラインの店舗とタグ = plan[r.user_id]?.店舗とタグ ?? null; r.プロラインの名前と追加日時とメニュー = plan[r.user_id]?.ほか ?? null; } }
 if (people) writeFileSync(`${file}.json`, JSON.stringify(rows, null, 1));
 console.log(JSON.stringify(rows.length ? summary(rows) : { 確かめる人: 0 }, null, 2));

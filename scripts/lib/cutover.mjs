@@ -100,7 +100,8 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
     'moved.sql': `SELECT x.user_id, u.display_name AS 名前, x.理由, x.内容, x.at FROM (
 SELECT user_id, CASE kind WHEN 'enroll' THEN '始まったシナリオ' WHEN 'follow' THEN '友だち追加' WHEN 'refollow' THEN 'ブロック解除' ELSE 'ブロック' END AS 理由, detail AS 内容, at FROM events WHERE kind IN ('follow','refollow','unfollow','enroll') AND at>=${run}
 UNION ALL SELECT user_id, CASE kind WHEN 'postback' THEN 'ボタン' ELSE 'メッセージ' END, COALESCE(body,kind), at FROM messages WHERE direction='in' AND source='chat' AND at>=${run}
-UNION ALL SELECT user_id, CASE source WHEN 'reply' THEN 'CRMの自動返信' ELSE 'スタッフの返信' END, COALESCE(body,kind), at FROM messages WHERE direction='out' AND source IN ('chat','reply') AND at>=${run}) x
+UNION ALL SELECT user_id, CASE source WHEN 'reply' THEN 'CRMの自動返信' ELSE 'スタッフの返信' END, COALESCE(body,kind), at FROM messages WHERE direction='out' AND source IN ('chat','reply') AND at>=${run}
+UNION ALL SELECT user_id, '残っている予約返信（atは送る予定）', COALESCE(text,''), send_at FROM scheduled_messages WHERE status='waiting') x
 LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
@@ -117,7 +118,10 @@ LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
     const done = `EXISTS (SELECT 1 FROM flags WHERE name='cutover_done' AND value='${now}')`;
     // check-last.sql に出た人の、書き出しから決めた店舗・メンバー・タグ（SQL に入れると長くなるので、別のファイルにして d1-check.mjs が並べる）
-    const plan = Object.fromEntries(users.filter((u) => look.includes(u.user_id)).map((u) => [u.user_id, [u.store || '店舗なし', u.member ? 'メンバー' : '見込み客', ...[...(tagsOf.get(u.user_id) || [])].sort()].join('、')]));
+    const plan = Object.fromEntries(users.filter((u) => look.includes(u.user_id)).map((u) => [u.user_id, {
+      店舗とタグ: [u.store || '店舗なし', u.member ? 'メンバー' : '見込み客', ...[...(tagsOf.get(u.user_id) || [])].sort()].join('、'),
+      ほか: [u.display_name ?? '', Number.isSafeInteger(u.followed_at) ? new Date(u.followed_at + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') : '', u.rich_menu ?? '', u.blocked ? 'ブロック' : ''].join(' / '),
+    }]));
     return { ...base, more, gone, plan, files: {
       'last-users.sql': [
         guard,
@@ -141,7 +145,8 @@ ${people.join(',\n')})
 SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' ELSE 'CRMが先に動かした' END AS 理由,
   ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
   ${list('held', '')} AS プロラインの続き,
-  (SELECT COALESCE(u.store,'店舗なし')||'、'||CASE u.member WHEN 1 THEN 'メンバー' ELSE '見込み客' END||COALESCE('、'||(SELECT group_concat(t.tag,'、') FROM user_tags t WHERE t.user_id=u.user_id),'') FROM users u WHERE u.user_id=p.user_id) AS 今の店舗とタグ
+  (SELECT COALESCE(u.store,'店舗なし')||'、'||CASE u.member WHEN 1 THEN 'メンバー' ELSE '見込み客' END||COALESCE('、'||(SELECT group_concat(t.tag,'、') FROM user_tags t WHERE t.user_id=u.user_id),'') FROM users u WHERE u.user_id=p.user_id) AS 今の店舗とタグ,
+  (SELECT COALESCE(u.display_name,'')||' / '||COALESCE(strftime('%Y-%m-%d %H:%M',u.followed_at/1000,'unixepoch','+9 hours'),'')||' / '||COALESCE(u.rich_menu,'')||' / '||CASE u.blocked WHEN 1 THEN 'ブロック' ELSE '' END FROM users u WHERE u.user_id=p.user_id) AS 今の名前と追加日時とメニュー
 FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
       // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、同じシナリオの重複 0、理由の分からないもの 0、位置がちがうもの 0、残った保留 0 でなければ再開しない
       'check-start.sql': `WITH ${HELD}

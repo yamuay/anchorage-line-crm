@@ -161,7 +161,8 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   // 保留は 2 回目の内容。4 は 1 回目のまま、5 には足さない
   assert.deepEqual(await rows("SELECT user_id,step,next_at FROM enrollments WHERE status='held' ORDER BY user_id"), [0, 1, 2, 3].map((i) => `${U[i]},${h0.step},${h0.next_at}`));
   assert.deepEqual((await e.DB.prepare(g['check-last.sql']).all()).results.map((r) => [r.user_id, r.理由, !!r.今の保留, !!r.CRMで進行中, !!r.プロラインの続き]).sort(), [[U[3], 'CRMが先に動かした', true, false, true], [U[4], 'CRMが先に動かした', false, true, true], [U[5], '2回目の書き出しにいない', false, false, false]]);
-  assert.deepEqual((await e.DB.prepare(g['check-last.sql']).all()).results.filter((r) => r.user_id === U[3]).map((r) => [r.今の店舗とタグ, two.plan[r.user_id]]), [['hakata、見込み客、見込み客', 'ohashi、見込み客、大橋']]);
+  assert.deepEqual((await e.DB.prepare(g['check-last.sql']).all()).results.filter((r) => r.user_id === U[3]).map((r) => [r.今の店舗とタグ, two.plan[r.user_id].店舗とタグ]), [['hakata、見込み客、見込み客', 'ohashi、見込み客、大橋']]);
+  { const [r] = (await e.DB.prepare(g['check-last.sql']).all()).results.filter((x) => x.user_id === U[3]); for (const x of [r.今の名前と追加日時とメニュー, two.plan[U[3]].ほか]) assert.match(x, /^[^/]* \/ (\d{4}-\d\d-\d\d \d\d:\d\d)? \/ \w* \/ (ブロック)?$/); }
   assert.equal((await one(`SELECT display_name FROM users WHERE user_id='${U[2]}'`)).display_name, 'A'); // 1 回目は LINE の名前だけだった人
   const start = async (o) => { const r = await one(g['check-start.sql']); for (const [k, v] of Object.entries(o)) assert.equal(r[k], v, k); };
   await start({ 最後の差分: 1, 停止中: 1, この回の印: 1, 保留の予定: 5, 入った: 4, ブロック中か未登録: 0, CRMが先に動かした人の分: 1, 理由の分からないもの: 0, 位置がちがうもの: 0, 残った保留: 4 });
@@ -309,6 +310,7 @@ test('増えた履歴: 同じ秒に後から増え、並びも変わっていて
   assert.equal(freshMessages([], prev(old)).lost.length, 2); // 書き出しの欠け
   const card = (body) => row(body, 0, { kind: 'template' }); assert.deepEqual(freshMessages([card('中身あり')], prev([card('補足なし')])), { fresh: [], lost: [], moved: [] });
   assert.deepEqual(freshMessages([row('あ', 0, { user_id: 'U2' }), row('い', 1, { user_id: 'U2' })], prev(old)).moved, [{ id: 'c', before: 'U1', after: 'U2' }]); // 名前で結び付けた相手が変わった
+  { const a = row('あ', 0), b = row('い', 0, { user_id: 'U2', at: 2000, ext_id: 'proline:c:2000:0' }), now = [{ ...a, user_id: 'U2' }, b]; for (const p of [[a, b], [b, a]]) assert.deepEqual(freshMessages(now, prev(p)).moved, [{ id: 'c', before: 'U1', after: 'U2' }]); } // 前の分に 2 つの ID が混ざっても、順番で変わらない
   const stamp = (n) => row(`s${n}`, 0, { kind: 'sticker' }); assert.equal(freshMessages([stamp(2)], prev([stamp(1)])).fresh.length, 1);
 });
 

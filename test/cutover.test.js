@@ -189,9 +189,11 @@ test('切替のあと: プロラインの古いボタンには「使えない」
   await ev('postback', { webhookEventId: 'w1', postback: { data: 'action=x&id=1' } }); now += 1000; await ev('postback', { webhookEventId: 'w3', postback: { data: 'action=x&id=2' } }); // 続けて押しても、案内は 1 回
   await ev('postback', { webhookEventId: 'w2', postback: { data: 'richmenu', params: { newRichMenuAliasId: 'a', status: 'SUCCESS' } } }); // CRM のタブは会話ではない
   assert.equal(said.length, 1); assert.match(said[0], /使えなくなりました/); assert.deepEqual(pushed, [U(9)]);
+  await DB.prepare('UPDATE users SET notified_at=NULL WHERE user_id=?').bind(U(1)).run(); await ev('postback', { webhookEventId: 'w4', postback: { data: 'action=x&id=2' } }); assert.equal(said.length, 1); assert.deepEqual(pushed, [U(9), U(9)]); // スタッフが対応したあとの別の答えは、案内は出さずに通知する
+  await DB.prepare("INSERT INTO scheduled_messages (user_id,text,send_at,status,created_at) VALUES (?,'予約',?,'waiting',?)").bind(U(6), now + 9e6, now).run();
   assert.deepEqual((await waiting(DB, now)).map((x) => [x.user_id, x.body]), [[U(1), '［前のボタン］action=x&id=2']]);
   const rows = (await DB.prepare(c.files['moved.sql']).all()).results.map((x) => [x.user_id, x.理由, x.内容]);
-  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］action=x&id=1'], [U(1), 'CRMの自動返信', said[0]], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1']]);
+  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］action=x&id=1'], [U(1), 'CRMの自動返信', said[0]], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1'], [U(6), '残っている予約返信（atは送る予定）', '予約']]);
 });
 
 test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
