@@ -31,6 +31,8 @@ Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用
 | `docs/legacy-line-urls.md` | 古い友だち追加 URL の一覧と、正しい URL |
 | `docs/deploy-step-014.md` | 返信の添付（反映ずみ）の記録と止め方 |
 | `docs/pre-cutover-audit-2026-12-29.md` | 切替前の監査 |
+| `docs/cloudflare-operations.md` | Cloudflare の上限・secret・D1・定期実行・困ったとき |
+| `docs/roadmap-post-cutover.md` | 切替のあとの計画 |
 
 ## できること
 - 友だち追加・ブロック・ブロック解除の記録、タグ、店舗、会員状態
@@ -48,7 +50,7 @@ Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用
 - 参考にした機能と、取り込まなかった理由：`docs/features-from-line-harness.md`
 
 ## 費用
-Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信は月数千通）。LINEの通数はこれまで通りLINE公式アカウントのプランで消費します。
+Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信は月数千通）。上限と、超えたときの動きは `docs/cloudflare-operations.md`。LINEの通数はこれまで通りLINE公式アカウントのプランで消費します。
 
 ## ファイル
 | パス | 内容 |

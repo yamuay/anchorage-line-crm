@@ -52,6 +52,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": ["DOC-001"]
+    },
+    {
+      "id": "OPS-003",
+      "title": "Cloudflare の運用の文書と、切替のあとの計画（2026-12-29、フェーズ C・D。文書だけ）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-016"]
     }
   ]
 }
