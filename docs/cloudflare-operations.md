@@ -65,7 +65,7 @@
   - **切替（1/6 朝）の前は、本番 @anchoragekick の Webhook の URL も「Webhookの利用」も触りません**（まだプロラインにつながっています）
   - **全体を戻すのは最後の手段です。** 決めるのは Ryota です。戻す前に、次をすべて満たします
     - 送る・書きかえる入口をすべて閉じる：定期実行、CRM がつながっているチャネルの Webhook、管理画面（全員に閉じてもらう）、公開のリンク（`/l/`・`/f/`・`/c/`）。今は入口をまとめて閉じる機能が無いので、閉じ方もその場の計画に書く
-    - 動いている送信が終わってから、今の状態の写しを `import-data/` に残す（`npx wrangler d1 export … --remote`。お客様の情報が入る。コミットしない）
+    - 動いている送信が終わってから、今の状態の写しを `import-data/` に残す（`npx wrangler d1 export anchorage-line-crm --remote --output import-data/<まだ使っていない名前>.sql`。お客様の情報が入る。コミットしない。書き出しが成功したのを確かめるまで、先へ進まない）
     - その日の状態に合わせた照合の計画を作る。対象は、シナリオの登録、一斉配信（本文・宛先・リンク・クリック）、1 人あての予約返信、クーポン、タグとブロック、スタッフ
     - 切替・`migrations/` の変更・secret や権限の変更を**またぐ時点には戻さない**
     - **戻したあとは、配信も Webhook も止めたままにする。** 照合が終わり、Ryota が再開を許可するまで、どれも動かさない
@@ -95,7 +95,7 @@
 
 ## 7. 反映（deploy）と戻し方
 
-1. PC の作業フォルダを `origin/main` と同じ版にする（`git status` と `git log -1` で確かめる）。**PC の `main` は 12/22 の時点で古いままでした。古い版から deploy しない**
+1. PC の作業フォルダを `origin/main` と同じ版にする。**先に `git fetch origin` をしてから**、`git rev-parse HEAD` と `git rev-parse origin/main` が同じで、`git status --short` に何も出ないことを確かめる。違えば反映しない（`fetch` をしないと、古い版でも同じに見える）。**PC の `main` は 12/22 の時点で古いままでした。古い版から deploy しない**
 2. `npm test` が通ることを確かめる
 3. Ryota の許可のあと、`npm run deploy`
 4. `https://step.anchorage.asia/admin` を開いて確かめる
