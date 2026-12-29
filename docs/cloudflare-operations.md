@@ -55,7 +55,7 @@
 
 ## 4. D1（データベース）
 
-- **表の変更**（`migrations/`）は、1 つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…` で流します。どこまで流したかの自動の記録は無いので、流したら `progress.md` に書きます。`ALTER TABLE` を含むものを 2 回流しません
+- **表の変更**（`migrations/`）は、1 つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…` で流します。どこまで流したかの自動の記録は無いので、流したら `progress.md` に書きます。`ALTER TABLE` を含むものを 2 回流しません。**`--file` で流している間は D1 が応えなくなり、その間に届いたメッセージや友だち追加が落ちます。** 切替のあとは、お客様の動きが少ない時間に流し、流したあとに `/admin` が開くことを確かめます。切替の当日に使う `last-users.sql` と `4-start.sql` は、`--file` ではなく `scripts/d1-apply.mjs` で流します（`docs/cutover-guide.md`）
 - 順番は「表の変更 → `npm run deploy`」です
 - **まちがえて消した・壊したとき**：Time Travel で、過去 **7 日以内**（無料プラン）の好きな時点に戻す機能があります。ただし、**この文書に、全体を戻してそのまま再開する手順はありません。** データベース全体が戻るので、送信済みの記録・止めたシナリオ・使用済みのクーポン・計測つきのリンク・スタッフのログイン・停止のスイッチまで前の状態になり、同じメッセージがもう一度届く、使ったクーポンがまた使える、といったことが起きるためです
   - **ふだんは、全体を戻しません。** 壊れた行だけを、Claude が写しや控えと比べて直します（本番への書き込みなので、毎回 Ryota の許可のあと）

@@ -17,9 +17,41 @@
 - **Codex 呼び出し**: OPS-003-A5（5/10、`966fa47`、パッチ SHA-256 `85bcf0dcbbb9f9f069737565e56bd8b66a758b3bc05c4805231f34e6ae007c40`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A5_summary.md`
 - **Codex 呼び出し**: OPS-003-A6（6/10、`e54adc9`、パッチ SHA-256 `568aef46fbf1bd6f15ae9a2350418d66aeb7840a7c06569472da34700f9726b1`）**PASS**（P2 2）。1 件は直し、1 件（反映の前の確認）は A7 で一部だけと分かり、直し足した。要約は `review_feedback/OPS-003_A6_summary.md`
 - **Codex 呼び出し**: OPS-003-A7（7/10、`789abb5`、パッチ SHA-256 `0eb9625e6466cb194c800239ab438ba848e5733ff8116dd7f8306bf903e36707`）FAIL（P1 1・P2 2）。3 件とも直した。要約は `review_feedback/OPS-003_A7_summary.md`。次は PR 31 が PASS になってから回す
-- **NOT RUN**: A7 の修正の Codex レビュー（A8）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **取り込み**: PR 31・33・34 をマージしたあとの `origin/main` を取り込み、`--file` の注意と、STEP-018 の残りの P2 を足した。`review_feedback/STEP-018_A1_summary.md` も、この PR に入れた
+- **NOT RUN**: 上の取り込みのあとの Codex レビュー（A8）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
+
+## STEP-018 入会完了のあとに届いた申込 — Claude 2026-12-29
+
+> STEP-017 の合格（A3）で残った P2 を直す。ブランチ `step-018-late-entry-form`（PR 33 のマージ `8aa7a7d` の上）。
+
+- **範囲（自分の解釈で決めたもの）**: 「入会完了」を押してから、そのメッセージが送られるまでの間に、本人が申込の QR・キーワードを送ったときだけ。申込フォームは始めず、いつもの受付の返信（「確認してから順次返信いたします」）をして、「未返信」とスタッフへの通知に「［入会の処理待ち］メンバー登録申込（…）」と出す。同じ店舗の申込でも同じ。入会完了が送られたあとの申込は、今までどおり
+- **変更ファイル**: `src/engine.js`、`test/engine.test.js`、`docs/cutover-guide.md`、記録（`feature_list.json`・この文書・`review_feedback/STEP-017_A3_summary.md`）
+- **確認**: `npm test` 149 件 PASS（Linux、Node 22）。本番 D1・LINE・Windows は NOT RUN
+- **PR 33 のマージ**: `6f0c610` を `8aa7a7d` でマージ（Codex STEP-017-A3 PASS、3/10、パッチ SHA-256 `1d552aec7d3473355fb8e570347d0d44de9baf34c626b1836d1c987bffaf261d`）。本番への反映はまだ
+
+- **Codex 呼び出し**: STEP-018-A1（1/10、`88cd6a2`、パッチ SHA-256 `6be65da8f63fd5d42c5ec3a5c6edc678da1ecb76368bf959bcc486068201ed5b`）**PASS**（P0 0・P1 0・P2 4）。PR 34 は `6e1b2a9` でマージ。3 件は切替のあとに直し（`docs/roadmap-post-cutover.md`）、1 件は事実とちがう。要約は `review_feedback/STEP-018_A1_summary.md`
+
+## STEP-017 切替の道具と手順書の磨き上げ — Claude 2026-12-29
+
+> Ryota 2026-12-29「あと10回レビューしてブラッシュアップしてください。」。ブランチ `step-017-cutover-polish`（PR 31 のマージ `3eef318` の上）。
+
+- **範囲（自分の解釈で決めたもの）**: PR 31 はこの依頼の直前にマージしたので、新しい ID と PR で続ける。見る範囲は、STEP-016 で変えたもの全体（`552b990` から）。レビューは最大 10 回。合格が出たら、そこで終える。PR 32（OPS-003）は、これまでの回数の残りを使い、この 10 回には数えない
+- **PR 31 のマージ**: `9f81b9e` を `3eef318` でマージ。Codex の PASS が無いままの、今回だけの例外。Ryota 2026-12-29、決定カード「Codexの合格が無いまま、PR 31を今回だけマージしてよいですか？」で「今回だけマージする」を選択。本番への反映は NOT RUN
+- **Codex 呼び出し**: STEP-016-EXTRA3-A1（1/10、`3eef318`、パッチ SHA-256 `9ec9c31c1b40e3209f58148105658d725330bb5dc67c3957c81468e3f737bd9b`）FAIL（P0 0・P1 4・P2 5）。Claude が見つけた 1 件と合わせて 10 件に対応した。`npm test` 144 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A1_summary.md`。レビューの名前は、PC の道具の都合で STEP-016-EXTRA3 を使う
+- **Codex 呼び出し**: STEP-016-EXTRA3-A2（2/10、`d4fd6b1`、パッチ SHA-256 `35d28a45e1ec707207a2365ca4ebc2fce9491119dd738dfd8e63b629b20d82de`）FAIL（P0 0・P1 4・P2 4）。8 件とも対応した。`npm test` 144 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A2_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A3（3/10、`32fa08c`、パッチ SHA-256 `d5815982b0cf3d4ffa68002982eea499fad4c5cc7e0cdadc96c10ce62703d1a2`）FAIL（P0 0・P1 3・P2 5）。8 件に対応した（古いボタンをほぼ同時に 2 回押したときの案内 2 通だけは、そのまま）。`npm test` 144 件 PASS（Linux、Node 22）。手元の D1 に 1,200 人分の作り物を入れた通しの確認も PASS（保留 81 件が始まり、重複 0・残り 0）。要約は `review_feedback/STEP-016-EXTRA3_A3_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A4（4/10、`ea7dd36`、パッチ SHA-256 `315e693351d2e0c777f971ff6117f2c936416c3621ce5308f33dbc1309ae0ba8`）FAIL（P0 0・P1 4・P2 3）。7 件とも対応した（「入会完了」で 1 番のあいさつも止める、など）。`npm test` 145 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-016-EXTRA3_A4_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A5（5/10、`fe42a0b`、パッチ SHA-256 `c021bd86e3b022f6f016f59e10cc193964c73e0ed3ea2612176de59963b6adba`）FAIL（P0 0・P1 3・P2 3）。6 件とも対応した（切り戻しの手順を 4 か所でそろえ、テストで見る。ブロックの解除で見込み客に戻さない）。`npm test` 147 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-016-EXTRA3_A5_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A6（6/10）は、始まる前に利用枠が切れて判定なし。A7（7/10、`1355d7a`、パッチ SHA-256 `a837c0f37a29e680dc4dbd8bb01ad609e8ca8d535974874c987498cb1d3666c7`）FAIL（P0 0・P1 1・P2 1）。2 件とも対応した。`npm test` 147 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A7_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A8（8/10、`4a46fde`、パッチ SHA-256 `934047fd0f271c68963facbec35eb05ca5589a320184201713e1543f1107988a`）FAIL（P0 0・P1 1・P2 2）。3 件とも対応した（切り戻しで移す先を、届いた通ごとの表にまとめた）。`npm test` 147 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A8_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A9（9/10、`579f690`、パッチ SHA-256 `5ebc235b71e529f342dd6f38e9d7cf9b65c1e34a7c02083ab6366d9ff8cbd40e`）FAIL（P0 0・P1 3・P2 2。どれも切り戻しの手順）。CRM の今の位置をそのまま出す `state.sql` を足して、5 件とも対応した。`npm test` 148 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS（`state.sql` を含む）。要約は `review_feedback/STEP-016-EXTRA3_A9_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A10（10/10、`62509c5`、パッチ SHA-256 `6a419a439fdd04514413aa967ff9b0bf376db812de0efa6b88c51106cbca1d36`）FAIL（P0 0・P1 2・P2 4。切り戻しと予行だけ）。6 件とも対応した。**直したあとの版は Codex のレビューを受けていない**（回数を使い切った）。`npm test` 148 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-016-EXTRA3_A10_summary.md`
+- **持ち主の言葉**: Ryota 2026-12-29「レビュー合格するまで改善してください」。その 22 秒前に決定カードで「今回だけマージする」を選んでいるが、あとの言葉で置きかわったと Claude が解釈し、マージせずにレビューを続ける
+- **Codex 呼び出し**: STEP-017-A1（1/10、`7610ea5`、パッチ SHA-256 `2e7827c6976b5d43cb1acc84e4ad2193219fe9e75ad0da906f78b213be055b46`）FAIL（P0 0・P1 1・P2 4。どれも切り戻しのとき）。5 件とも対応した。「入会完了」を別の店舗で押し直すと、前の店舗の分が止まるようにした。`npm test` 148 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-017_A1_summary.md`
+- **Codex 呼び出し**: STEP-017-A2（2/10、`13f345b`、パッチ SHA-256 `bdbe88f29958eede7a7cdbe3bb3332a3beafe3245fe9089db40814a29f66d3b9`）FAIL（P0 0。見出しは P1 3・P2 1、本文の最終評価は 4 件とも P2）。4 件とも対応した。「入会完了」は、4 店舗すべての申込フォームを止めるようにした。`npm test` 148 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-017_A2_summary.md`
+- **お客様に見える変更（自分の解釈で決めたもの）**: CRM が知らないボタンを押すと、「このボタンは、今は使えなくなりました。お手数ですが、ご用件やご回答を、このトークに文字で送ってください。スタッフが確認します。」と返す。文面は Ryota に確かめてもらう
 
 ## STEP-016 切替のブロッカーをなくす — Claude 2026-12-29
 
@@ -49,7 +81,7 @@
 - **Claude の読み直し**（`77e3816`、PC で。Codex ではない）: P1 相当 1 件（止めている間の新しい友だちがメッセージを送ると、手順の「何もしない」が先に当てはまり、あいさつが届かない）と P2 相当 4 件を直した。1 人につき全部の行を見る形にし、ボタンへの答えは一斉配信の除外から外した
 - **Codex 呼び出し**: STEP-016-EXTRA-A3（追加 3/3、`269047d`、パッチ SHA-256 `7b9f3f5b4d9a68a958a019e33767a9516d3bf7d6bd62cf8d9ad3dd30e36ae2f1`）FAIL（P0 0・P1 2・P2 2）。P1 2 件と P2 1 件を直した（P2 の 1 件は理由を書いて変えない）。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA_A3_summary.md`。追加の 3 回を使い切った
 - **Claude の読み直し**（`d1e84ca`、PC で。Codex ではない）: P0・P1 なし。P2 1 件（メニューの確認が失敗したときのやり直し方）を手順書で直した
-- **Codex 呼び出し**: STEP-016-EXTRA2-A1（直した所だけ、1/1、`28606bf`、パッチ SHA-256 `b189c990926a4b2f4a34e39b59bcad9cf98d5f2964555424c9d4c2eead695e89`）FAIL（P0 0・P1 1・P2 2。範囲の外の P0・P1 なし）。許可は決定カード「直した所だけ、あと1回」と、Ryota 2026-12-29「STEP-016-EXTRA2 の名前で、Codex をあと 1 回回してよい」。3 件とも直した。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA2_A1_summary.md`。**直した版は Codex の PASS が無い。このままマージしてよいかを Ryota に確認中**
+- **Codex 呼び出し**: STEP-016-EXTRA2-A1（直した所だけ、1/1、`28606bf`、パッチ SHA-256 `b189c990926a4b2f4a34e39b59bcad9cf98d5f2964555424c9d4c2eead695e89`）FAIL（P0 0・P1 1・P2 2。範囲の外の P0・P1 なし）。許可は決定カード「直した所だけ、あと1回」と、Ryota 2026-12-29「STEP-016-EXTRA2 の名前で、Codex をあと 1 回回してよい」。3 件とも直した。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA2_A1_summary.md`。直した版は Codex の PASS が無いまま、Ryota の選択でマージした（STEP-017 の記録）
 - **ふだんの動きの変更（自分の解釈で決めたもの）**: 「入会完了」を押すと、25・26 番（店舗・アクティブの質問）も止まる
 - **Ryota にお願いすること（自分の解釈で決めたもの）**: 1/3 の 0:00 から配信を始めるまで、プロラインの画面でシナリオを手で動かさない（1/5 までの「会員登録完了」は動かしてよい）。1/5 の 17:30 からは、プロラインで一斉配信もしない
 - **最後の差分の考え方を変えた**: 保留は、2 回目の書き出しの内容で入れ直す。CRM が先に動かした人と、2 回目の書き出しにいない人は自動で直さず、一覧に出して 1 人ずつ決める

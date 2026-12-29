@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +11,10 @@ import { Engine, SCENARIOS } from '../src/engine.js';
 import { convertAll } from '../scripts/lib/proline.mjs';
 import { resumePoints, TEMPLATES } from '../scripts/lib/resume.mjs';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
+import { readOnly } from '../scripts/lib/d1check.mjs';
 import { bulkGroups, keyById, menuUsers } from '../scripts/lib/menus.mjs';
 import { inbox } from '../src/messages.js';
+import { waiting } from '../src/extras.js';
 
 const jst = (s) => Date.parse(`${s}:00+09:00`), STOP = jst('2027-01-06T09:00');
 const sent = (s, i, at) => ({ id: at, message_type: 'text', message_template_id: TEMPLATES[s][i], created_at: at });
@@ -100,6 +102,8 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     const ids = w('ids.sql', keys.map((k, i) => `INSERT INTO richmenus (key, rich_menu_id) VALUES ('${k}', 'richmenu-${i + 1}');`).join('\n'));
     assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
+    // 直す人だけの小さな控えで流し直す: b だけを付け直し、プロラインのメニューの d には触らない（CRM のメニューが残っている a・c は外す）
+    assert.deepEqual(go('--rollback', '--original', w('few.json', { default: 'richmenu-5', users: { b: 'richmenu-9' } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["b"]}', 'POST richmenu/bulk/unlink {"userIds":["a","c"]}', 'POST user/all/richmenu/richmenu-5']);
     // 切り替えのあとの確認は読むだけ。違う人が残れば失敗、その人がブロックしていれば成功
     const chk = (env) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--apply', token, '--users', join(dir, 'u.json'), '--ids', ids, '--check'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, ...env } }); assert.equal(readFileSync(join(dir, 'log'), 'utf8'), ''); return r.status; };
     assert.deepEqual([chk({}), chk({ GONE: '1' }), chk({ GONE: '1', DEF: 'richmenu-9' })], [1, 0, 1]); // 既定のメニューが違うときも失敗
@@ -171,10 +175,120 @@ test('入会完了: 店舗やアクティブの質問に答えていない人に
     await e.upsertUser(U(1), {}); await e.enroll(U(1), q); await e.enroll(U(1), done);
     assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), [done]);
   }
+  // 配信を止めている間に大橋などの申込をして、別の店舗に入会した人にも、申込フォームは送らない
+  for (const form of ['35', '36', '38', '39']) for (const done of ['37', '40', '41', '42']) {
+    const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} });
+    await e.upsertUser(U(1), {}); await e.enroll(U(1), form); await e.enroll(U(1), done);
+    assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), [done]);
+  }
 });
 
 test('再開位置: まだ始まっていない人は、画面で先頭に足した通から始める', () => {
   const d = { contacts: [data.contacts[0]], rooms: { a: [sent('4', 0, '2027-01-06T08:55')] } }, sc = SCENARIOS['44'], steps = [{ after: { d: 1, at: '18:00' }, messages: [{ type: 'text', text: '足した通' }] }, ...sc.steps.map((s, base) => ({ ...s, base }))];
   const c = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1, scenarios: [{ id: '44', enabled: 1, rev: 1, data: JSON.stringify({ name: sc.name, start: sc.start, steps }) }] });
   assert.equal(c.held.find((h) => h.scenario === '44').step, 0);
+});
+
+test('切替のあと: プロラインの古いボタンには「使えない」と返し、未返信と通知に出す。切り戻しの一覧にも出る', async () => {
+  const DB = fakeD1(), said = [], pushed = [], line = { calls: 0, reply: async (_, m) => said.push(m[0].text), push: async (to) => pushed.push(to), linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) };
+  let now = STOP; const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now), ev = (type, o) => e.handleEvent({ type, source: { userId: U(1) }, replyToken: 'r', timestamp: now, ...o });
+  await e.upsertUser(U(9), { notify: 1 }); await e.upsertUser(U(2), {}); await ev('message', { message: { id: '1', type: 'text', text: '前' } }); pushed.length = 0;
+  const c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 }); now = STOP + 60 * 60e3; said.length = 0;
+  await e.handleEvent({ type: 'follow', source: { userId: U(5) }, replyToken: 'r' });
+  await ev('postback', { webhookEventId: 'w1', postback: { data: 'action=x&id=1' } }); now += 1000; await ev('postback', { webhookEventId: 'w3', postback: { data: 'action=x&id=2' } }); // 続けて押しても、案内は 1 回
+  await ev('postback', { webhookEventId: 'w2', postback: { data: 'richmenu', params: { newRichMenuAliasId: 'a', status: 'SUCCESS' } } }); // CRM のタブは会話ではない
+  assert.equal(said.length, 1); assert.match(said[0], /使えなくなりました/); assert.deepEqual(pushed, [U(9)]);
+  await DB.prepare('UPDATE users SET notified_at=NULL WHERE user_id=?').bind(U(1)).run(); await ev('postback', { webhookEventId: 'w4', postback: { data: 'action=x&id=2' } }); assert.equal(said.length, 1); assert.deepEqual(pushed, [U(9), U(9)]); // スタッフが対応したあとの別の答えは、案内は出さずに通知する
+  await DB.prepare("INSERT INTO scheduled_messages (user_id,text,send_at,status,created_at) VALUES (?,'予約',?,'waiting',?)").bind(U(6), now + 9e6, now).run();
+  assert.deepEqual((await waiting(DB, now)).map((x) => [x.user_id, x.body]), [[U(1), '［前のボタン］action=x&id=2']]);
+  const rows = (await DB.prepare(c.files['moved.sql']).all()).results.map((x) => [x.user_id, x.理由, x.内容]);
+  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］action=x&id=1'], [U(1), 'CRMの自動返信', said[0]], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1'], [U(6), '残っている予約返信（atは送る予定）', '予約']]);
+});
+
+test('停止中に友だち追加して入会した人: 再開しても、会員有無の質問と見込み客のメニューに戻らない。切り戻しの一覧に、止めたシナリオが出る', async () => {
+  for (const done of ['40', '37', '41', '42']) {
+    const DB = fakeD1(), pushed = [], line = { calls: 0, reply: async () => {}, push: async (_, m) => pushed.push(m[0].text), linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) };
+    let now = STOP + 3600e3; const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now), c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 });
+    await DB.prepare("INSERT OR REPLACE INTO flags (name,value) VALUES ('delivery','stop')").run();
+    await e.handleEvent({ type: 'follow', source: { userId: U(5) }, replyToken: 'r' }); await e.enroll(U(5), done);
+    assert.deepEqual((await DB.prepare(c.files['state.sql']).all()).results.map((x) => [x.user_id, x.理由, x.プロラインですること.replace(/ .* を/, ' を')]), [[U(5), '外す', '1番 あいさつ'], [U(5), '外して続きから', `${done}番 を外して、1通目から`]]);
+    await DB.prepare("DELETE FROM flags WHERE name='delivery'").run();
+    for (let i = 0; i < 6; i++) { now += 3600e3; line.calls = 0; await new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now).processDue(); } // 定期実行は毎回作り直す
+    const u = await e.getUser(U(5)); assert.equal(u.member, 1); assert.match(u.rich_menu, /^store_/);
+    assert.deepEqual((await DB.prepare("SELECT DISTINCT scenario FROM enrollments WHERE status<>'cancelled' ORDER BY scenario").all()).results.map((x) => x.scenario), ['21', done]);
+  }
+});
+
+test('切り戻しの今の位置: 朝のままの人は出さず、送った人・同時に進む人・次へ移る人・止めた人・不明を、そのまま続きにする', async () => {
+  const DB = fakeD1(), c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 }), run = (s) => DB.raw.exec(s), t = STOP + 7200e3;
+  for (const k of ['1-clear-test.sql', '2-users.sql', '3-held.sql']) run(c.files[k]); run("UPDATE enrollments SET status='active'");
+  const list = async () => (await DB.prepare(c.files['state.sql']).all()).results; assert.deepEqual(await list(), []);
+  const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} }, () => t), add = (u, s, step, status = 'active') => run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U(u)}','${s}',${step},${t},'${status}',${t})`);
+  for (const u of [5, 6, 7, 8]) await e.upsertUser(U(u), { display_name: `n${u}` });
+  add(5, '1', 0); add(5, '53', 1); run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U(5)}','sent','53#1',${t})`); // 同時に 2 つ
+  add(6, '4', 0, 'cancelled'); add(6, '26', 1); // 送り終えて次へ移る。1 通目の記録が無い
+  add(7, '4', 1, 'done'); add(7, '33', 0); add(8, '44', 19); await e.upsertUser(U(8), { blocked: 1 });
+  await e.upsertUser(U(9), { display_name: 'n9', store: 'ohashi', member: 1 }); add(9, '4', 1); add(9, '30', 3); run(`UPDATE enrollments SET next_at=${t - 1} WHERE scenario='30'`); run(`INSERT INTO user_tags (user_id,tag) VALUES ('${U(9)}','大橋')`); // どちらも次は 33 番
+  add(10, '40', 0); await e.upsertUser(U(10), { display_name: 'n10', store: 'hakata', rich_menu: 'prospect_trial' }); run(`INSERT INTO user_tags (user_id,tag) VALUES ('${U(10)}','見込み客')`); // 入会の処理待ち
+  const h = c.held[0]; run(`UPDATE enrollments SET step=step+1 WHERE user_id='${h.user_id}' AND scenario='${h.scenario}'`);
+  const got = (await list()).map((x) => [x.user_id, x.プロラインですること.replace(/^(\d+番) \S+/, '$1'), x.理由, x.先に確かめること]);
+  for (const x of [[U(5), '1番 を外して、1通目から', '外して続きから', ''], [U(5), '53番 を外して、2通目から', '外して続きから', ''], [U(6), '4番', '外す', ''], [U(6), '26番 を外して、33番を最初から', '外して続きから', '26番の1通目が届いたか確かめる'], [U(7), '4番', '外す', ''], [U(7), '33番 を外して、1通目から', '外して続きから', ''], [U(9), '30番 を外して、33番を最初から', '外して続きから', '30番の3通目が届いたか確かめる'], [U(9), '4番', '外す', '']]) assert.ok(got.some((y) => JSON.stringify(y) === JSON.stringify(x)), JSON.stringify([x, got]));
+  assert.ok(got.some((x) => x[0] === U(8) && x[2] === 'ブロック中')); assert.ok(got.some((x) => x[0] === h.user_id && x[2] === '外して続きから' && x[3]));
+  assert.deepEqual([...new Set(got.map((x) => x[0]))].sort(), [h.user_id, U(5), U(6), U(7), U(8), U(9), U(10)].sort()); // 動きの無い人は出さない
+  assert.deepEqual((await list()).filter((x) => x.user_id === U(9)).map((x) => [x.店舗, x.合わせるタグ]), [['大橋', '大橋'], ['大橋', '大橋']]);
+  assert.deepEqual((await list()).filter((x) => x.user_id === U(10)).map((x) => [x.プロラインですること.replace(/ .* を/, ' を'), x.店舗, x.合わせるタグ, x.合わせるメニュー]), [['40番 を外して、1通目から', '大橋', '入会の処理待ち（今のタグには合わせない）', 'store_ohashi']]);
+  // 店舗を押しまちがえたら、あとに押した方だけが残る。万一 2 つ残っていれば、店舗を確かめると出す
+  { const e2 = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} }, () => t); await e2.enroll(U(10), '37'); }
+  const ten = async () => (await list()).filter((x) => x.user_id === U(10)).map((x) => [x.理由, x.プロラインですること.split('番')[0], x.店舗]); assert.deepEqual(await ten(), [['外す', '40', '博多'], ['外して続きから', '37', '博多']]);
+  add(10, '41', 0); assert.ok((await ten()).every((x) => x[2] === '入会した店舗を確かめる'));
+  // まだ保留のままなら、プロラインの方が進んでいても触らない
+  run(`UPDATE enrollments SET status='held', step=0 WHERE user_id='${h.user_id}'`); await e.upsertUser(h.user_id, { store: 'ohashi' }); assert.ok((await list()).filter((x) => x.user_id === h.user_id).every((x) => x.理由 === 'そのまま'));
+  // プロラインにだけ残っている配信（CRM が先に動かしたので、保留を入れなかった人）も出す
+  run(`DELETE FROM enrollments WHERE user_id='${h.user_id}'`); add(1, '26', 0); assert.equal(h.user_id, U(1));
+  assert.ok((await list()).some((x) => x.user_id === h.user_id && x.理由 === 'プロラインにだけ残る' && x.プロラインですること.startsWith(`${h.scenario}番`)));
+  // CRM での答えで止まるものは「外す」。4 番だけがプロラインに残り、CRM で「登録済み」（26 番）と答えた人
+  { const d = { contacts: [data.contacts[0]], rooms: { a: [sent('4', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }); assert.ok(x.held.some((y) => y.scenario === '4'));
+    assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === U(1) && /^(4|44)番/.test(y.プロラインですること)).map((y) => [y.理由, y.プロラインですること.split('番')[0]]), [['外す', '4'], ['プロラインにだけ残る', '44']]); }
+  // 朝に入れた古い保留は「CRM で始まったもの」に数えない: 朝は 33 番、最後の書き出しでは 21 番に進んでいた人
+  { const d = { contacts: [data.contacts[1]], rooms: { b: [sent('21', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }), u = x.held[0].user_id; assert.deepEqual(x.held.map((y) => y.scenario), ['21']);
+    run(`DELETE FROM enrollments WHERE user_id='${u}'`); run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${u}','33',1,${t},'held',${STOP + 1000})`); await e.upsertUser(u, { store: 'ohashi' });
+    assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === u).map((y) => [y.理由, y.プロラインですること.split('番')[0]]), [['プロラインにだけ残る', '21'], ['そのまま', '33']]); }
+  // 会員なのに、見込み客向けの配信がプロラインにだけ残っていれば「外す」。会員でなければ決めつけない
+  { const d = { contacts: [data.contacts[1]], rooms: { b: [sent('33', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }), u = x.held[0].user_id; assert.deepEqual(x.held.map((y) => y.scenario), ['33']); run(`DELETE FROM enrollments WHERE user_id='${u}'`);
+    for (const [member, act] of [[1, '外す'], [0, 'プロラインにだけ残る']]) { await e.upsertUser(u, { member }); assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === u).map((y) => y.理由), [act]); } }
+  // 今のシナリオを止めてあるときも、次を自動では始めない
+  { const x = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000, scenarios: [{ id: '30', enabled: 0, rev: 1, data: null }] }); assert.match((await DB.prepare(x.files['state.sql']).all()).results.find((y) => y.user_id === U(9) && y.理由 === '外して続きから').プロラインですること, /止めているので/); }
+  // 止めてある次のシナリオは、自動では始めない。通を足した番号は、プロラインの番号も並べる
+  const sc = SCENARIOS['26'], ed = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000, scenarios: [{ id: '33', enabled: 0, rev: 1, data: null }, { id: '26', enabled: 1, rev: 1, data: JSON.stringify({ name: 'x', next: '33', start: {}, steps: [{ after: {}, messages: [] }, { ...sc.steps[0], base: 0 }] }) }] });
+  run(`UPDATE enrollments SET step=2 WHERE user_id='${U(6)}' AND scenario='26'`);
+  const six = (await DB.prepare(ed.files['state.sql']).all()).results.find((x) => x.user_id === U(6) && x.理由 === '外して続きから'); assert.match(six.プロラインですること, /止めているので/); assert.match(six.先に確かめること, /プロラインでは1通目/);
+  assert.ok(readOnly(buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1, scenarios: [{ id: 'n1', enabled: 1, rev: 1, data: JSON.stringify({ name: 'Update;--', start: {}, steps: [{ after: {}, messages: [] }] }) }] }).files['state.sql']));
+});
+
+test('ブロックの解除: 入会完了を待つ人は見込み客に戻さず、あいさつを待つ人に会員有無の質問を 2 回始めない', async () => {
+  for (const [join, want, next] of [['40', ['40']], [null, ['1']], [null, ['1', '4'], '33']]) { // 1 番の続きを画面で 4 番以外に変えていれば、4 番を始める
+    const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, reply: async () => {}, push: async () => {}, linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) });
+    const ev = (type) => e.handleEvent({ type, source: { userId: U(5) }, replyToken: 'r' }); if (next) e.sc = { ...SCENARIOS, 1: { ...SCENARIOS['1'], enabled: true, next }, 4: { ...SCENARIOS['4'], enabled: true } };
+    await ev('follow'); if (join) await e.enroll(U(5), join); const menu = (await e.getUser(U(5))).rich_menu; await ev('unfollow'); await ev('follow');
+    assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), want);
+    if (join) assert.equal((await e.getUser(U(5))).rich_menu, menu);
+  }
+});
+
+test('切り戻しの順番: 管理画面・手順書の本文・コマンド欄・切り戻しの文書で同じ', async () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), guide = read('docs/cutover-guide.md');
+  const parts = { 画面: read('src/extra-pages.js').split('<ol>')[1].split('</ol>')[0], 本文: guide.split('## 5. 元に戻す')[1].split('**「稼働中」に戻すと')[0].split('次の順番で戻します')[1].split('1. **あなた**')[1], コマンド欄: guide.split('### 元に戻すときのコマンド')[1].split('```')[1], 文書: read('docs/webhook-failover.md').split('## 手順')[1].split('### 止まるもの')[0] };
+  for (const [name, text] of Object.entries(parts)) {
+    let at = -1;
+    for (const step of ['配信をすべて止める', 'Webhook URL', '予約返信', 'こんにちは', 'メニュー', '15 ?分以上', '出た人を、全員、プロラインで', '「1 人ずつの直し方」', '「稼働中」に戻', 'まだ返していない人', '一斉配信', 'QR ?(を|に)']) {
+      const m = text.slice(at + 1).search(new RegExp(step)); assert.ok(m >= 0, `${name}: 「${step}」が無いか、順番がちがう`); at += 1 + m;
+    }
+  }
+});
+
+test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'match-')), w = (f, x) => { writeFileSync(join(dir, f), x); return join(dir, f); };
+  const mock = w('m.mjs', `globalThis.setTimeout = (f) => queueMicrotask(f); globalThis.fetch = async (u) => { const p = String(u).split('/bot/')[1]; return p === 'info' ? Response.json({ premiumId: '@anchoragekick' }) : p.startsWith('followers') ? Response.json({ userIds: ['${U(1)}', '${U(8)}'] }) : Response.json({ displayName: 'x' }, { status: Number(process.env.ST) }); };`);
+  const run = (st) => { const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/fetch-followers.mjs', w('e.json', JSON.stringify(data)), w('t.json', '{"LINE_SOURCE_ACCESS_TOKEN":"x"}'), join(dir, st)], { cwd: new URL('..', import.meta.url), env: { ...process.env, ST: st } }); return [r.status, existsSync(join(dir, st, 'match.json'))]; };
+  try { assert.deepEqual([run('200'), run('404'), run('500')], [[0, true], [0, true], [1, false]]); mkdirSync(join(dir, '500')); w('500/match.json', '{}'); assert.deepEqual(run('500'), [1, false]); } finally { rmSync(dir, { recursive: true, force: true }); }
 });
