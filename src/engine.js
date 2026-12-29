@@ -359,7 +359,7 @@ export class Engine {
       return;
     }
     if (ev.type === 'message' && ev.message) {
-      const text = joined ? row.body : ev.message.type === 'text' ? ev.message.text.trim() : '';
+      const text = joined ? row.body.trim() : ev.message.type === 'text' ? ev.message.text.trim() : '';
       if (text) await this.log(userId, 'message', text.slice(0, 500));
       // 一致しないものには受付の返信だけ行い、管理画面の「トーク」でスタッフが対応する
       const found = text ? findKeyword(text, await keywordRules(this.db)) : null;

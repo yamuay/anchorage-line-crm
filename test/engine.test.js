@@ -98,6 +98,10 @@ test('入会完了の処理待ちに届いた申込: フォームを始めず、
     assert.match(replies.at(-1)[0].text, /順次返信/);
     assert.match(sent.find((s) => s.to === 'UST').m[0].text, /入会の処理待ち］メンバー登録申込/);
     assert.deepEqual((await waiting(engine.db, getNow())).map((r) => r.body), [`［入会の処理待ち］メンバー登録申込（${word}）`]);
+    // 末尾に改行のある申込も同じ。送信を取り消したら、操作の記録からも消える
+    const logs = async () => (await engine.db.prepare("SELECT COUNT(*) AS n FROM events WHERE user_id='U5' AND kind='message'").first()).n;
+    await say('9', `メンバー登録申込（${word}）\n`); assert.equal(await logs(), 2);
+    await engine.handleEvent({ type: 'unsend', source: { userId: 'U5' }, unsend: { messageId: '9' } }); assert.ok(await logs() < 2);
     // 入会完了が送られたあとの申込は、今までどおり始める
     if (status === 'active') { await tick(engine); await say('2', `メンバー登録申込（${word}）`); assert.equal((await engine.db.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE scenario IN ('35','36','38','39')").first()).n, 1); }
   }
