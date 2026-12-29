@@ -127,50 +127,47 @@ test('一斉配信: 別の回が先に「完了」にしても、送れずに待
   assert.equal((await e.DB.prepare('SELECT status FROM broadcast_recipients').first()).status, 0);
 });
 
-test('もう一度の切替: お客様のデータを消さず、前の回の続きは取り消して、新しい位置だけを始める。動いている間は何もしない', async () => {
-  const U1 = id(1), e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-09T09:00:00+09:00'), now = until + 3600e3;
-  const d = { contacts: [{ id: 'a', displayName: 'A', is_follow: true, profile_url: `https://x/image_${U1}.png`, tags: [] }], rooms: { a: [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/08 18:01:00' }, { message_type: 'text', content: '質問', reply_to: 1, created_at: '2027/01/09 10:00:00' }] } };
-  const c = buildCutover(d, convertAll(d), { until, now, again: true }), f = c.files;
-  assert.ok(!f['1-clear-test.sql']); assert.deepEqual(c.late.map((x) => [x.id, x.届いた数, x.新しい友だち]), [['a', 1, false]]);
-  run(`INSERT INTO users (user_id,blocked,updated_at) VALUES ('${U1}',0,1)`);
-  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U1}','44',1,1,'active',1),('${U1}','21',1,1,'held',1)`);
-  const rows = async () => (await e.DB.prepare('SELECT scenario,step,status FROM enrollments ORDER BY id').all()).results.map((r) => Object.values(r).join());
-  run(f['1-again.sql']); assert.deepEqual(await rows(), ['44,1,active', '21,1,held']);
-  run(f['stop.sql']); for (let i = 0; i < 2; i++) { run(f['1-again.sql']); run(f['3-held.sql']); } // 最初から流し直しても同じ
-  assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,held']);
-  run(f['4-start.sql']); run(f['3-held.sql']); assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,active']);
-});
-
-test('もう一度の切替: CRM とプロラインの違いを一覧にし、CRM だけブロック中の人を戻す。確認の SQL は、入らない人と前の回の残りを数える', async () => {
-  const e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-09T09:00:00+09:00'), now = until + 3600e3, U = [1, 2, 3].map(id);
-  const d = { contacts: U.map((u, i) => ({ id: `c${i}`, displayName: 'A', is_follow: true, profile_url: `https://x/image_${u}.png`, tags: [{ name: '大橋' }] })), rooms: Object.fromEntries(U.map((_, i) => [`c${i}`, [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/08 18:01:00' }]])) };
-  d.rooms.c0.push({ message_type: 'text', content: 'ちょうど', reply_to: 1, sended_at: '2027/01/09 09:00:00' });
-  const conv = convertAll(d), tags = (u) => JSON.stringify(conv.tags.filter(([x]) => x === u).map(([, t]) => t)), same = (u) => ({ user_id: u, blocked: 0, member: conv.users[0].member, store: 'ohashi', tags: tags(u) });
-  const c = buildCutover(d, conv, { until, now, again: true, crm: [same(U[0]), { ...same(U[1]), blocked: 1 }, { ...same(U[2]), store: 'hakata', tags: '["独自"]' }] }), f = c.files;
-  assert.deepEqual(c.diff.map((x) => [x.user_id, Object.keys(x).slice(1).join()]), [[U[1], 'blocked'], [U[2], 'store,タグ']]); assert.deepEqual(c.late.map((x) => x.id), ['c0']);
-  for (const [i, u] of U.entries()) run(`INSERT INTO users (user_id,blocked,updated_at) VALUES ('${u}',${i === 1 ? 1 : 0},1)`);
-  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U[0]}','44',1,1,'active',1)`);
-  const check = async () => Object.values(await e.DB.prepare(f['check.sql']).first());
-  assert.deepEqual(await check(), [0, 3, 0, 1, 0, 1]);
-  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U[1]}','40',0,9,'active',2)`); // CRM で始まった入会は、引き継がれない続きとして出る
-  assert.deepEqual((await e.DB.prepare(f['0-carry.sql']).all()).results.map((r) => [r.user_id, r.scenario]), [[U[1], '40']]);
-  run(f['stop.sql']); run(f['1-again.sql']); run(f['2-users.sql']); run(f['3-held.sql']); assert.deepEqual(await check(), [1, 3, 3, 0, 0, 0]);
-  const start = async () => Object.values(await e.DB.prepare(f['check-start.sql']).first()); assert.deepEqual(await start(), [1, 3, 0, 0, 3, 0]);
-  run(`UPDATE enrollments SET status='cancelled' WHERE status='held' AND user_id='${U[0]}'`); run(f['4-start.sql']); assert.deepEqual(await start(), [1, 0, 2, 1, 3, 0]);
-  // 当日の 2 回目は、増えた友だちだけを足す
-  const two = buildCutover(d, conv, { until, now, known: U.slice(0, 2) }).files; assert.deepEqual(Object.keys(two), ['new-users.sql']); assert.ok(two['new-users.sql'].includes(U[2]) && !two['new-users.sql'].includes(U[0]));
-  assert.deepEqual(Object.values(await e.DB.prepare(none()['check.sql']).first()).slice(1, 3), [0, 0]);
+test('最後の差分: 増えた人・変わった人・あとから結び付いた人だけを足し、CRM が先に動かした人は書きかえない。別の回の SQL は何もしない', async () => {
+  const e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-06T09:00:00+09:00'), now = until + 3600e3, later = now + 3600e3, U = [1, 2, 3, 4, 5].map(id);
+  const rows = async (q) => (await e.DB.prepare(q).all()).results.map((r) => Object.values(r).join()), one = async (q) => Object.values(await e.DB.prepare(q).first());
+  const room = () => [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/05 18:01:00' }], tag = (...l) => l.map((name) => ({ name }));
+  const person = (n, tags, o = {}) => ({ id: `c${n}`, displayName: 'A', is_follow: true, profile_url: `https://x/image_${U[n - 1]}.png`, tags, ...o });
+  const build = (contacts, o) => { const d = { contacts, rooms: Object.fromEntries(contacts.map((c) => [c.id, room()])) }; d.rooms.c1.push({ message_type: 'text', content: 'ちょうど', reply_to: 1, sended_at: '2027/01/06 09:00:00' }); return buildCutover(d, convertAll(d, { extra: [{ user_id: U[2], display_name: 'ID だけ' }] }), { until, ...o }); };
+  // 1 回目: 3 は LINE の ID だけ分かる人。2 と 4 はそのあと変わる
+  const one1 = build([person(1, tag('大橋')), person(2, tag('大橋')), person(4, tag('見込み客'))], { now }), f = one1.files;
+  assert.deepEqual(one1.late.map((x) => x.id), ['c1']);
+  run(f['stop.sql']); for (let i = 0; i < 2; i++) for (const k of ['1-clear-test.sql', '2-users.sql', '3-held.sql']) run(f[k]);
+  assert.deepEqual(await one(f['check.sql']), [1, 3, 3, 0, 0, 0]);
+  // CRM が 4 を先に動かし、5 は Webhook を変えたあとに CRM で友だち追加した
+  run(`UPDATE users SET store='hakata', updated_at=${now + 5} WHERE user_id='${U[3]}'`); run(`INSERT INTO users (user_id,blocked,updated_at) VALUES ('${U[4]}',0,${now + 6})`);
+  const two = build([person(1, tag('大橋')), person(2, tag('博多', 'メンバー')), person(3, tag('荒江')), person(4, tag('大橋')), person(5, tag('長浜'))], { now: later, first: { now: one1.run, held: one1.held, state: one1.state } }), g = two.files;
+  assert.ok(!g['1-clear-test.sql'] && !g['2-users.sql']); assert.deepEqual(two.more.map((u) => u.user_id), U.slice(1)); assert.deepEqual(two.added.map((h) => h.user_id), [U[2], U[4]]);
+  for (let i = 0; i < 2; i++) run(g['last-users.sql']);
+  assert.deepEqual(await rows('SELECT user_id,store,member FROM users ORDER BY user_id'), [`${U[0]},ohashi,0`, `${U[1]},hakata,1`, `${U[2]},arae,0`, `${U[3]},hakata,0`, `${U[4]},,0`]);
+  assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[1]}' ORDER BY tag`), two.users.length ? ['メンバー', '博多'] : []);
+  assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[4]}'`), []);
+  assert.deepEqual(await rows(g['check-last.sql']), [U[3], U[4]]);
+  // 予定の 5 件が入り、1 人を手で止めて始める
+  assert.deepEqual(await one(g['check-start.sql']), [1, 5, 0, 5, 0, 0, 0]);
+  run(`UPDATE enrollments SET status='cancelled' WHERE user_id='${U[0]}'`); run(g['4-start.sql']); assert.deepEqual(await one(g['check-start.sql']), [1, 5, 0, 0, 4, 1, 0]);
+  run(`DELETE FROM enrollments WHERE user_id='${U[1]}'`); assert.equal((await one(g['check-start.sql']))[2], 1); // 行が消えていれば分かる
+  // 別の回の SQL は、消しも入れもしない
+  const other = build([person(1, tag('大橋')), person(2, tag('大橋'))], { now: later + 9e8, until: until + 9e8 }).files, before = [await rows('SELECT * FROM users'), await rows('SELECT * FROM enrollments')];
+  run(other['1-clear-test.sql']); run(other['3-held.sql']); assert.deepEqual([await rows('SELECT * FROM users'), await rows('SELECT * FROM enrollments')], before); assert.equal((await one(other['check.sql']))[4], 1);
+  assert.deepEqual((await one(none()['check.sql'])).slice(1, 3), [0, 0]);
 });
 
 test('切り戻しの一覧: 送信済みと、進めたのに記録が無い・失敗した・結果待ちの分を分ける。まだ動いていない人は出さない', async () => {
   const e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-06T09:00:00+09:00'), now = until + 3600e3, U = [1, 2, 3].map(id);
   const d = { contacts: U.map((u, i) => ({ id: `c${i}`, is_follow: true, profile_url: `https://x/image_${u}.png`, tags: [] })), rooms: Object.fromEntries(U.map((_, i) => [`c${i}`, [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/05 18:01:00' }]])) };
   const f = buildCutover(d, convertAll(d), { until, now }).files, t = now + 9e6; run(f['2-users.sql']); run(f['3-held.sql']); run(f['4-start.sql']);
-  assert.equal((await e.DB.prepare(f['tried.sql']).all()).results.length, 0);
+  const list = async () => (await e.DB.prepare(f['tried.sql']).all()).results.map((r) => Object.values(r).join()).sort();
+  assert.deepEqual(await list(), ['0,,,']);
   run(`UPDATE enrollments SET step=4 WHERE user_id<>'${U[2]}'`);
   run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U[0]}','sent','44#3',${t}),('${U[0]}','sent','44#4',${t}),('${U[1]}','sent','44#4',${t}),('${U[2]}','error','33#1: timeout',${t}),('${U[2]}','sent','44#1',1)`);
   run(`INSERT INTO broadcasts (id,status,title,bubbles,target,created_at,updated_at) VALUES (9,'done','x','[]','all',1,${t})`); run(`INSERT INTO broadcast_recipients (broadcast_id,user_id,status) VALUES (9,'${U[0]}',3),(9,'${U[1]}',2)`);
-  assert.deepEqual((await e.DB.prepare(f['tried.sql']).all()).results.map((r) => Object.values(r).join()).sort(), [`${U[0]},44#3,送信済み`, `${U[0]},44#4,送信済み`, `${U[1]},44#4,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].sort());
+  assert.deepEqual(await list(), [`${U[0]},44#3,送信済み`, `${U[0]},44#4,送信済み`, `${U[1]},44#4,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].map((x) => `0,${x}`).sort());
+  run(`INSERT INTO scenarios (id,rev,updated_at) VALUES ('44','x',${t})`); assert.ok((await list()).every((x) => x.startsWith('1,'))); // 編集されていれば、番号では決められない
 });
 
 test('増えた履歴のファイル: 前の分が欠けていれば止まり、理由を書いた分だけ通す。確かめられない部屋を控える', () => {
