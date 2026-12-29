@@ -38,6 +38,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": []
+    },
+    {
+      "id": "DOC-001",
+      "title": "切替前の監査レポート（2026-12-29、フェーズ A）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": []
     }
   ]
 }
