@@ -3,6 +3,29 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## OPS-003 Cloudflare の運用の文書と、切替のあとの計画 — Claude 2026-12-29
+
+> Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。STEP-016 は `3eef318` でマージずみ）。文書だけで、コードと本番は変えていない。
+
+- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A9_summary.md`、`review_feedback/STEP-018_A1_summary.md`、`README.md`、`docs/inflow-setup.md`、`docs/cutover-guide.md`（解約後のトークンの再発行の順番）、`docs/deploy-step-014.md`（切替のあとに戻せる版）、`feature_list.json`、`progress.md`
+- **C4（切り戻しの 3 か所の一致）**: `docs/webhook-failover.md`・`docs/cutover-guide.md` の 5・管理画面の設定ページの順番は STEP-016 でそろえた。管理画面にも、2026-12-29 17:26 の反映で出るようになった
+- **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
+- **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
+- **Codex 呼び出し**: OPS-003-A2（2/10、`08ffe9f`、パッチ SHA-256 `0bb094b4e48620cf2d9cef5d1ba8f760b99ee37221a25ed23320f51a4ba9293e`）FAIL（P1 2）。D1 の復元の手順を直した（対象のチャネルを先に確かめる、結果が分からない予約返信を自動の送信から外す）。要約は `review_feedback/OPS-003_A2_summary.md`
+- **Codex 呼び出し**: OPS-003-A3（3/10、`42ff3e1`、パッチ SHA-256 `25ff4c1a1d9bcb1d69f3915bacf157ec16cf147b04d9a7493cf428760ce23ca2`）FAIL（P1 2・P2 1）。D1 の復元の手順で、もともと止めていた配信を再開しない・始まっていた一斉配信を送り直さないようにした。要約は `review_feedback/OPS-003_A3_summary.md`
+- **Codex 呼び出し**: OPS-003-A4（4/10、`c232eb7`、パッチ SHA-256 `8aab19a0dab1b317c830369b06100661254bf213c8c4db1e938ee7a12e21599e`）FAIL（P1 5・P2 1、すべて D1 の復元の手順）。全体を戻して再開する手順は載せないことにした。要約は `review_feedback/OPS-003_A4_summary.md`
+- **Codex 呼び出し**: OPS-003-A5（5/10、`966fa47`、パッチ SHA-256 `85bcf0dcbbb9f9f069737565e56bd8b66a758b3bc05c4805231f34e6ae007c40`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A5_summary.md`
+- **Codex 呼び出し**: OPS-003-A6（6/10、`e54adc9`、パッチ SHA-256 `568aef46fbf1bd6f15ae9a2350418d66aeb7840a7c06569472da34700f9726b1`）**PASS**（P2 2）。1 件は直し、1 件（反映の前の確認）は A7 で一部だけと分かり、直し足した。要約は `review_feedback/OPS-003_A6_summary.md`
+- **Codex 呼び出し**: OPS-003-A7（7/10、`789abb5`、パッチ SHA-256 `0eb9625e6466cb194c800239ab438ba848e5733ff8116dd7f8306bf903e36707`）FAIL（P1 1・P2 2）。3 件とも直した。要約は `review_feedback/OPS-003_A7_summary.md`
+- **取り込み**: PR 31・33・34 をマージしたあとの `origin/main` を取り込み、`--file` の注意と、STEP-018 の残りの P2 を足した。`review_feedback/STEP-018_A1_summary.md` も、この PR に入れた
+- **Codex 呼び出し**: OPS-003-A8（8/10、`2ea0479`、パッチ SHA-256 `0c43d071567c5c6bc5706bc66a2832790ca25aa1de3dc908c9073977431744be`）FAIL（P0 0・P1 1・P2 5）。6 件とも直した。要約は `review_feedback/OPS-003_A8_summary.md`
+- **本番への反映**: 2026-12-29 17:26 に `6e1b2a9`（PR 31・33・34）を反映。版 `6bd551fc-732e-48b2-9474-fd6348c1ee73`、前の版 `e53e94dd-c5ea-4e55-9772-de51d816b657`。Ryota が決定カード「マージした変更を、アンカレ・ステップの本番に反映してよいですか？」で「今反映してよい」を選択。`npm test` は Windows（Node 26.15.0）でも 149 件 PASS。migration・secret・Webhook は触っていない。停止のボタンを押しての確認は NOT RUN
+- **Codex 呼び出し**: OPS-003-A9（9/10、`6d142ef`、パッチ SHA-256 `bbdf7359949140a169ac510a18f8a832749feacaaf8dccc4388f5e4f3b849e36`）FAIL（P0 0・P1 1・P2 1。どちらも解約後のトークンの再発行）。古いトークンを 24 時間残す手順にして、2 件とも直した。要約は `review_feedback/OPS-003_A9_summary.md`
+- **A10 の前の読み直しで見つけたもの**: 切替のあとに、切替の前の版へ「Deployments」で戻すと、LINE の secret もテスト用に戻る（Cloudflare の公式文書で確認。本番で戻す試験はしていない）。`docs/cloudflare-operations.md` の 7 を直した
+- **NOT RUN**: A9 の修正の Codex レビュー（A10）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
+- **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
+
 ## STEP-018 入会完了のあとに届いた申込 — Claude 2026-12-29
 
 > STEP-017 の合格（A3）で残った P2 を直す。ブランチ `step-018-late-entry-form`（PR 33 のマージ `8aa7a7d` の上）。
@@ -10,7 +33,9 @@
 - **範囲（自分の解釈で決めたもの）**: 「入会完了」を押してから、そのメッセージが送られるまでの間に、本人が申込の QR・キーワードを送ったときだけ。申込フォームは始めず、いつもの受付の返信（「確認してから順次返信いたします」）をして、「未返信」とスタッフへの通知に「［入会の処理待ち］メンバー登録申込（…）」と出す。同じ店舗の申込でも同じ。入会完了が送られたあとの申込は、今までどおり
 - **変更ファイル**: `src/engine.js`、`test/engine.test.js`、`docs/cutover-guide.md`、記録（`feature_list.json`・この文書・`review_feedback/STEP-017_A3_summary.md`）
 - **確認**: `npm test` 149 件 PASS（Linux、Node 22）。本番 D1・LINE・Windows は NOT RUN
-- **PR 33 のマージ**: `6f0c610` を `8aa7a7d` でマージ（Codex STEP-017-A3 PASS、3/10、パッチ SHA-256 `1d552aec7d3473355fb8e570347d0d44de9baf34c626b1836d1c987bffaf261d`）。本番への反映はまだ
+- **PR 33 のマージ**: `6f0c610` を `8aa7a7d` でマージ（Codex STEP-017-A3 PASS、3/10、パッチ SHA-256 `1d552aec7d3473355fb8e570347d0d44de9baf34c626b1836d1c987bffaf261d`）。本番への反映は、OPS-003 の記録を見る（2026-12-29 17:26）
+
+- **Codex 呼び出し**: STEP-018-A1（1/10、`88cd6a2`、パッチ SHA-256 `6be65da8f63fd5d42c5ec3a5c6edc678da1ecb76368bf959bcc486068201ed5b`）**PASS**（P0 0・P1 0・P2 4）。PR 34 は `6e1b2a9` でマージ。3 件は切替のあとに直し（`docs/roadmap-post-cutover.md`）、1 件は事実とちがう。要約は `review_feedback/STEP-018_A1_summary.md`
 
 ## STEP-017 切替の道具と手順書の磨き上げ — Claude 2026-12-29
 
