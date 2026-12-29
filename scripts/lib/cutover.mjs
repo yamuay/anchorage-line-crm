@@ -106,15 +106,17 @@ UNION ALL SELECT user_id, CASE source WHEN 'reply' THEN 'CRMの自動返信' ELS
 UNION ALL SELECT user_id, '残っている予約返信（atは送る予定）', COALESCE(text,''), send_at FROM scheduled_messages WHERE status='waiting') x
 LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     // 切り戻しで、プロラインを「稼働中」に戻す前に、1 人ずつ直すための一覧（読むだけ）。CRM の今の位置（enrollments）を、そのまま出す。
+    // シナリオの名前は組み込みのものだけを使う（画面で付けた名前に ; や SQL の言葉があると、d1-check.mjs が止めるため）。送り終えて同じ番号へ進む行が 2 つあれば、早い方だけを続きにする
     // 出るのは、朝に入れたあとに CRM で動きがあった人だけ（送った・止めた・始まった・店舗やタグが変わった・ブロックした）。同じ人の同じ番号は、いちばん新しい行だけを見る
     'state.sql': `WITH ${HELD},
 steps(scenario,step,pl) AS (VALUES ${allSteps.map((x) => `('${x[0]}',${x[1]},${x[2] ?? 'NULL'})`).join(',')}),
-sc(id,name,n,next) AS (VALUES ${Object.entries(edited).map(([id, s]) => `('${id}','${String(s.name || '').replaceAll("'", "''")}',${s.steps.length},${s.next ? `'${s.next}'` : 'NULL'})`).join(',')}),
+sc(id,name,n,next) AS (VALUES ${Object.entries(edited).map(([id, s]) => `('${id}','${SCENARIOS[id]?.name.replaceAll("'", "''") || '作ったシナリオ'}',${s.steps.length},${s.next ? `'${s.next}'` : 'NULL'})`).join(',')}),
 e AS (SELECT a.*, EXISTS (SELECT 1 FROM held h WHERE h.user_id=a.user_id AND h.scenario=a.scenario AND h.step=a.step AND a.created_at=${run} AND a.status IN ('held','active')) AS same
   FROM enrollments a WHERE a.created_at>=${run} AND NOT EXISTS (SELECT 1 FROM enrollments b WHERE b.user_id=a.user_id AND b.scenario=a.scenario AND b.id>a.id)),
 x AS (SELECT p.user_id, p.display_name, p.blocked, p.store, p.member, p.rich_menu, e.scenario, e.step, e.status, e.next_at, e.same, sc.name, sc.n, sc.next, steps.pl,
     CASE WHEN p.blocked=1 THEN 'ブロック中' WHEN e.id IS NULL THEN 'シナリオなし' WHEN e.status NOT IN ('held','active') THEN '外す' WHEN e.same THEN 'そのまま'
-      WHEN e.step>=sc.n AND (sc.next IS NULL OR EXISTS (SELECT 1 FROM e f WHERE f.user_id=p.user_id AND f.scenario=sc.next AND f.status IN ('held','active'))) THEN '外す' ELSE '外して続きから' END AS act,
+      WHEN e.step>=sc.n AND (sc.next IS NULL OR EXISTS (SELECT 1 FROM e f WHERE f.user_id=p.user_id AND f.scenario=sc.next AND f.status IN ('held','active'))
+        OR EXISTS (SELECT 1 FROM e f JOIN sc g ON g.id=f.scenario WHERE f.user_id=p.user_id AND f.status IN ('held','active') AND f.step>=g.n AND g.next=sc.next AND (f.next_at<e.next_at OR (f.next_at=e.next_at AND f.id<e.id)))) THEN '外す' ELSE '外して続きから' END AS act,
     e.status IN ('held','active') AND e.step>0 AND e.same=0 AND NOT EXISTS (SELECT 1 FROM held h WHERE h.user_id=e.user_id AND h.scenario=e.scenario AND h.step>=e.step AND e.created_at=${run})
       AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||e.step AND v.at>=e.created_at) AS unsure
   FROM users p LEFT JOIN e ON e.user_id=p.user_id LEFT JOIN sc ON sc.id=e.scenario LEFT JOIN steps ON steps.scenario=e.scenario AND steps.step=e.step
@@ -123,7 +125,7 @@ SELECT x.user_id, x.display_name AS 名前, x.act AS 理由,
   COALESCE(x.scenario||'番 '||COALESCE(x.name,'')||CASE WHEN x.act<>'外して続きから' THEN '' WHEN x.step>=x.n THEN ' を外して、'||x.next||'番を最初から' WHEN x.pl IS NULL THEN ' を外す。続きはプロラインに無い通なので、1人ずつ決める' ELSE ' を外して、'||x.pl||'通目から' END,'店舗とタグ・メニューだけ合わせる') AS プロラインですること,
   CASE WHEN x.unsure=1 AND x.act='外して続きから' THEN x.scenario||'番の'||x.step||'通目が届いたか確かめる' ELSE '' END AS 先に確かめること,
   CASE WHEN x.act='外して続きから' THEN strftime('%Y-%m-%d %H:%M',x.next_at/1000,'unixepoch','+9 hours') ELSE '' END AS CRMでの次の予定,
-  COALESCE(x.store,'店舗なし')||'、'||CASE x.member WHEN 1 THEN 'メンバー' ELSE '見込み客' END||COALESCE('、'||(SELECT group_concat(t.tag,'、') FROM user_tags t WHERE t.user_id=x.user_id),'') AS 合わせる店舗とタグ, x.rich_menu AS 合わせるメニュー
+  CASE x.store ${Object.entries(STORES).map(([k, s]) => `WHEN '${k}' THEN '${s.tag}'`).join(' ')} ELSE '店舗なし' END AS 店舗, COALESCE((SELECT group_concat(t.tag,'、') FROM user_tags t WHERE t.user_id=x.user_id),'') AS 合わせるタグ, x.rich_menu AS 合わせるメニュー
 FROM x ORDER BY x.user_id, x.scenario;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',

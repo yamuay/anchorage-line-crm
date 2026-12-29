@@ -11,6 +11,7 @@ import { Engine, SCENARIOS } from '../src/engine.js';
 import { convertAll } from '../scripts/lib/proline.mjs';
 import { resumePoints, TEMPLATES } from '../scripts/lib/resume.mjs';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
+import { readOnly } from '../scripts/lib/d1check.mjs';
 import { bulkGroups, keyById, menuUsers } from '../scripts/lib/menus.mjs';
 import { inbox } from '../src/messages.js';
 import { waiting } from '../src/extras.js';
@@ -221,11 +222,14 @@ test('切り戻しの今の位置: 朝のままの人は出さず、送った人
   add(5, '1', 0); add(5, '53', 1); run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U(5)}','sent','53#1',${t})`); // 同時に 2 つ
   add(6, '4', 0, 'cancelled'); add(6, '26', 1); // 送り終えて次へ移る。1 通目の記録が無い
   add(7, '4', 1, 'done'); add(7, '33', 0); add(8, '44', 19); await e.upsertUser(U(8), { blocked: 1 });
+  await e.upsertUser(U(9), { display_name: 'n9', store: 'ohashi', member: 1 }); add(9, '4', 1); add(9, '30', 3); run(`UPDATE enrollments SET next_at=${t - 1} WHERE scenario='30'`); run(`INSERT INTO user_tags (user_id,tag) VALUES ('${U(9)}','大橋')`); // どちらも次は 33 番
   const h = c.held[0]; run(`UPDATE enrollments SET step=step+1 WHERE user_id='${h.user_id}' AND scenario='${h.scenario}'`);
   const got = (await list()).map((x) => [x.user_id, x.プロラインですること.replace(/^(\d+番) \S+/, '$1'), x.理由, x.先に確かめること]);
-  for (const x of [[U(5), '1番 を外して、1通目から', '外して続きから', ''], [U(5), '53番 を外して、2通目から', '外して続きから', ''], [U(6), '4番', '外す', ''], [U(6), '26番 を外して、33番を最初から', '外して続きから', '26番の1通目が届いたか確かめる'], [U(7), '4番', '外す', ''], [U(7), '33番 を外して、1通目から', '外して続きから', '']]) assert.ok(got.some((y) => JSON.stringify(y) === JSON.stringify(x)), JSON.stringify([x, got]));
+  for (const x of [[U(5), '1番 を外して、1通目から', '外して続きから', ''], [U(5), '53番 を外して、2通目から', '外して続きから', ''], [U(6), '4番', '外す', ''], [U(6), '26番 を外して、33番を最初から', '外して続きから', '26番の1通目が届いたか確かめる'], [U(7), '4番', '外す', ''], [U(7), '33番 を外して、1通目から', '外して続きから', ''], [U(9), '30番 を外して、33番を最初から', '外して続きから', '30番の3通目が届いたか確かめる'], [U(9), '4番', '外す', '']]) assert.ok(got.some((y) => JSON.stringify(y) === JSON.stringify(x)), JSON.stringify([x, got]));
   assert.ok(got.some((x) => x[0] === U(8) && x[2] === 'ブロック中')); assert.ok(got.some((x) => x[0] === h.user_id && x[2] === '外して続きから' && x[3]));
-  assert.deepEqual([...new Set(got.map((x) => x[0]))].sort(), [h.user_id, U(5), U(6), U(7), U(8)].sort()); // 動きの無い人は出さない
+  assert.deepEqual([...new Set(got.map((x) => x[0]))].sort(), [h.user_id, U(5), U(6), U(7), U(8), U(9)].sort()); // 動きの無い人は出さない
+  assert.deepEqual((await list()).filter((x) => x.user_id === U(9)).map((x) => [x.店舗, x.合わせるタグ]), [['大橋', '大橋'], ['大橋', '大橋']]);
+  assert.ok(readOnly(buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1, scenarios: [{ id: 'n1', enabled: 1, rev: 1, data: JSON.stringify({ name: 'Update;--', start: {}, steps: [{ after: {}, messages: [] }] }) }] }).files['state.sql']));
 });
 
 test('ブロックの解除: 入会完了を待つ人は見込み客に戻さず、あいさつを待つ人に会員有無の質問を 2 回始めない', async () => {
