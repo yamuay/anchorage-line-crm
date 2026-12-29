@@ -36,9 +36,9 @@ export function buildCutover(data, r, { until, from = until, idMap = {}, menus =
   // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
   // そのため、止め始めた日の前の日の 17:30（日本時間。前の日の 18:00 に送るはずだった分も見るため）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
   const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST - 6.5 * 3600e3;
-  // 一斉配信（同じものが 50 人以上に出ている）は「動き」に数えない。除いた数は画面に出す
+  // 一斉配信（同じものが 50 人以上に出ている）は「動き」に数えない。除いた数は画面に出す。ボタンへの答えは、同じ文が何人に出ていても除かない
   const same = (m) => String(m.message_template_id ?? m.content ?? ''), many = {};
-  for (const c of data.contacts) for (const k of new Set((data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= day && directionOf(m) !== 'in' && !STEP_OF.has(m.message_template_id)).map(same))) many[k] = (many[k] || 0) + 1;
+  for (const c of data.contacts) for (const k of new Set((data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= day && directionOf(m) !== 'in' && !STEP_OF.has(m.message_template_id) && !String(m.content || '').includes('回答ありがとう')).map(same))) many[k] = (many[k] || 0) + 1;
   const mass = Object.keys(many).filter((k) => k && many[k] >= 50);
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
     const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id) && (directionOf(m) === 'in' || !mass.includes(same(m))))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));

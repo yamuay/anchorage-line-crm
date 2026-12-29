@@ -157,4 +157,5 @@ test('確かめる人の一覧: 同じものが 50 人以上に出た一斉配�
   rooms.c7.push({ message_type: 'text', content: '質問', reply_to: 1, created_at: '2027/01/05 19:30:00' });
   const d = { contacts: Object.keys(rooms).map((id, n) => ({ id, displayName: id, is_follow: true, profile_url: pic(n + 1), tags: [] })), rooms }, c = buildCutover(d, convertAll(d), { until, now: until + 1 });
   assert.deepEqual([c.late.map((x) => x.id), c.mass], [['c7'], [50]]);
+  for (const l of Object.values(rooms)) l[1].content = 'A、回答ありがとうございます'; const b = buildCutover(d, convertAll(d), { until, now: until + 1 }); assert.deepEqual([b.late.length, b.mass], [50, []]); // ボタンへの答えは除かない
 });
