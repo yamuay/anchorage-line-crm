@@ -18,10 +18,17 @@ export function outgoingRow(m) {
   return { kind, body: JSON.stringify(m), media_url: null };
 }
 
+// CRM が知らないボタンの記録の先頭。何を選んだかは data の中身で見分ける（LINE は、画面の文字を知らせない）
+const OLD_MARK = '［前のボタン］';
+// CRM が送ったボタンか
+export const knownButton = (ev) => { const key = new URLSearchParams(ev.postback?.data || '').get('r'); return !!key && Object.hasOwn(REPLIES, key); };
+
 // Webhookのイベント → 保存する形（保存しないものは null）
 export function incomingRow(ev) {
   if (ev.type === 'postback') {
     if (ev.postback?.params?.newRichMenuAliasId) return null; // メニューのタブ切替は会話ではない
+    // 知らないボタンは自動で応じられないので、ふつうのメッセージとして残し、未読と「未返信」に出す
+    if (!knownButton(ev)) return { kind: 'text', body: `${OLD_MARK}${ev.postback?.data || ''}`, media_url: null, read: 0, ext_id: ev.webhookEventId ? `line:${ev.webhookEventId}` : null };
     // ボタンの回答は自動で応答済みなので、未読には数えない
     return { kind: 'postback', body: ev.postback?.data || '', media_url: null, read: 1, ext_id: ev.webhookEventId ? `line:${ev.webhookEventId}` : null };
   }

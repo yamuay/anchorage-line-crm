@@ -119,6 +119,10 @@ export const KEYWORDS = {
   'メンバー登録申込（長浜）': { start: ['36'] },
 };
 
+// CRM が知らないボタン（切替の前にプロラインが送った質問・古いメニューのタブなど）を押したとき。スタッフの「未返信」にも出す
+export const OLD_BUTTON = { messages: [t(`このボタンは、今は使えなくなりました。
+お手数ですが、ご用件やご回答を、このトークに文字で送ってください。スタッフが確認します。`)] };
+
 // キーワードに一致しないメッセージへの自動返信（プロラインの「応答メッセージ」と同じ）。
 // 「#」「＃」で始まる発言には返さない
 export const AUTO_REPLY = { messages: [t(`メッセージありがとうございます(blush)
@@ -209,11 +213,11 @@ LINE公式アカウントではアンカレッジの近況や試合情報、イ�
   '39': { name: '会員登録 荒江', start: {}, steps: [{ after: { d: 1, at: '17:00' }, startOthers: ['44'], messages: [joinUrlMsg('アンカレッジ荒江', STORES.arae.entryUrl)] }] },
   '36': { name: '会員登録 長浜', start: {}, steps: [{ after: { h: 1 }, startOthers: ['44'], messages: [joinUrlMsg('アンカレッジ長浜', STORES.nagahama.entryUrl)] }] },
 
-  // 入会完了（管理画面のボタンで登録）
-  '40': { name: '会員登録完了 大橋', start: {}, next: '21', stopOnStart: ['4', '26', '25', '38', '33', '53', '30'], steps: [{ after: { h: 1 }, setStore: 'ohashi', member: 1, tagsAdd: ['大橋', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('ohashi')], menu: 'store_ohashi', messages: [welcomeMember('アンカレッジ大橋', STORES.ohashi.reviewUrl, STORES.ohashi.menu)] }] },
-  '37': { name: '会員登録完了 博多', start: {}, next: '21', stopOnStart: ['4', '26', '25', '35', '33', '53', '30'], steps: [{ after: { h: 1 }, setStore: 'hakata', member: 1, tagsAdd: ['博多', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('hakata')], menu: 'store_hakata', messages: [welcomeMember('アンカレッジ博多', STORES.hakata.reviewUrl, STORES.hakata.menu)] }] },
-  '41': { name: '会員登録完了 荒江', start: {}, next: '21', stopOnStart: ['4', '26', '25', '39', '33', '53', '30'], steps: [{ after: { h: 1 }, setStore: 'arae', member: 1, tagsAdd: ['荒江', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('arae')], menu: 'store_arae', messages: [welcomeMember('アンカレッジ荒江', STORES.arae.reviewUrl, STORES.arae.menu)] }] },
-  '42': { name: '会員登録完了 長浜', start: {}, next: '21', stopOnStart: ['4', '26', '25', '36', '33', '53', '30'], steps: [{ after: { h: 1 }, setStore: 'nagahama', member: 1, tagsAdd: ['長浜', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('nagahama')], menu: 'store_nagahama', messages: [welcomeMember('アンカレッジ長浜', STORES.nagahama.reviewUrl, STORES.nagahama.menu)] }] },
+  // 入会完了（管理画面のボタンで登録）。1 番も止める（あいさつが終わると 4 番が始まり、見込み客のタグとメニューに戻るため）。ほかの店舗の申込と入会完了も止める（申込とちがう店舗に入会したとき・店舗を押しまちがえたとき、あとに押した方だけにするため）
+  '40': { name: '会員登録完了 大橋', start: {}, next: '21', stopOnStart: ['1', '4', '26', '25', '35', '36', '38', '39', '33', '53', '30', '37', '41', '42'], steps: [{ after: { h: 1 }, setStore: 'ohashi', member: 1, tagsAdd: ['大橋', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('ohashi')], menu: 'store_ohashi', messages: [welcomeMember('アンカレッジ大橋', STORES.ohashi.reviewUrl, STORES.ohashi.menu)] }] },
+  '37': { name: '会員登録完了 博多', start: {}, next: '21', stopOnStart: ['1', '4', '26', '25', '35', '36', '38', '39', '33', '53', '30', '40', '41', '42'], steps: [{ after: { h: 1 }, setStore: 'hakata', member: 1, tagsAdd: ['博多', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('hakata')], menu: 'store_hakata', messages: [welcomeMember('アンカレッジ博多', STORES.hakata.reviewUrl, STORES.hakata.menu)] }] },
+  '41': { name: '会員登録完了 荒江', start: {}, next: '21', stopOnStart: ['1', '4', '26', '25', '35', '36', '38', '39', '33', '53', '30', '40', '37', '42'], steps: [{ after: { h: 1 }, setStore: 'arae', member: 1, tagsAdd: ['荒江', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('arae')], menu: 'store_arae', messages: [welcomeMember('アンカレッジ荒江', STORES.arae.reviewUrl, STORES.arae.menu)] }] },
+  '42': { name: '会員登録完了 長浜', start: {}, next: '21', stopOnStart: ['1', '4', '26', '25', '35', '36', '38', '39', '33', '53', '30', '40', '37', '41'], steps: [{ after: { h: 1 }, setStore: 'nagahama', member: 1, tagsAdd: ['長浜', 'メンバー', 'アクティブ'], tagsRemove: ['見込み客', ...otherStoreTags('nagahama')], menu: 'store_nagahama', messages: [welcomeMember('アンカレッジ長浜', STORES.nagahama.reviewUrl, STORES.nagahama.menu)] }] },
 
   '21': { name: '新規会員フォローアップ', start: { d: 0, at: '18:00' }, next: '17', steps: [
     { after: { d: 1, at: '18:00' }, tagsAdd: ['メンバー'], tagsRemove: ['見込み客'], messages: [t(

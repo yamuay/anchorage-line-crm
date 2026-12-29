@@ -12,6 +12,8 @@
 //   3-held.sql        配信途中のシナリオを「保留」で入れる（まだ送信されない）
 //   check.sql         3-held.sql のあとの確認（読むだけ）。保留の数が予定と違う・前の回の続きが残っているときは進まない
 //   tried.sql         切り戻しで、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った分と、送れたか分からない分の一覧
+//   moved.sql         切り戻しで、tried.sql と一緒に流す（読むだけ）。CRM だけが受けた友だち追加・申込み・ボタン・メッセージの一覧
+//   state.sql         切り戻しで、「稼働中」に戻す前に 1 人ずつ直すための一覧（読むだけ）。CRM で動きがあった人の今の位置と、プロラインですること
 //   stop.sql          元に戻すとき用。管理画面の「配信をすべて止める」と同じ（シナリオ・一斉配信・ルールの自動メッセージを止める）
 //   late.json         1人ずつ確かめる人。止め始めた日の前の日の 17:30 からシナリオの通以外の動きがあった人、止め終わったあとに動きがあった人、履歴が 1 件も無い人（名前とIDが入る。画面には人数だけ）。配信を始める前に1人ずつ確かめる
 //   当日の 2 回目（最後の差分）は、--since <最初に作ったフォルダ> を付ける。できるもの:
@@ -61,6 +63,7 @@ if (out) {
   mkdirSync(out, { recursive: true });
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
   writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
+  if (c.plan) writeFileSync(join(out, 'plan.json'), JSON.stringify(c.plan));
   if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, from, now: c.run, exported_at: data.exported_at, held: c.held, state: c.state }));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
 }

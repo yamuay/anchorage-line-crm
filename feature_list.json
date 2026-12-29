@@ -52,6 +52,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": ["DOC-001"]
+    },
+    {
+      "id": "STEP-017",
+      "title": "切替の道具と手順書の磨き上げ（2026-12-29。マージした STEP-016 の全体を、追加のレビューで見直す）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-016"]
     }
   ]
 }

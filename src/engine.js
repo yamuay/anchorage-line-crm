@@ -1,5 +1,5 @@
 import { cleanMedia, withImage } from './reply-client.js';
-import { REPLIES, KEYWORDS, AUTO_REPLY, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
+import { REPLIES, KEYWORDS, AUTO_REPLY, OLD_BUTTON, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
 import { SCENARIOS, loadScenarios } from './scenarios.js';
 import { DEFAULT_MENU } from './config/richmenus.js';
 import { convertEmoji } from './emoji.js';
@@ -9,7 +9,7 @@ import { personToken } from './links.js';
 import { runRules } from './rules.js';
 import { applyInflow } from './inflow.js';
 import { RUNNING } from './stop.js';
-import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
+import { incomingRow, knownButton, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
 
@@ -286,7 +286,10 @@ export class Engine {
         await this.log(userId, 'refollow', '');
         const u = await this.getUser(userId);
         await reply(await this.render(u, ON_REFOLLOW.messages));
-        if (!u.member) await this.applyActions(userId, { menu: ON_REFOLLOW.menuIfNotMember, start: ON_REFOLLOW.startIfNotMember });
+        // まだ会員になっていなくても、入会完了が控えていれば見込み客に戻さない。1 番が控えていて、続きが 4 番のままなら、ここでは始めない（続きは画面で変えられる）
+        const wait = (await this.db.prepare("SELECT scenario FROM enrollments WHERE user_id=? AND status IN ('active','held')").bind(userId).all()).results.map((x) => x.scenario);
+        const joining = Object.values(STORES).some((s) => wait.includes(s.done)), all = await this.scenarios();
+        if (!u.member && !joining) await this.applyActions(userId, { menu: ON_REFOLLOW.menuIfNotMember, start: ON_REFOLLOW.startIfNotMember.filter((id) => !wait.some((w) => ON_FOLLOW.start.includes(w) && all[w]?.enabled && all[w].next === id)) });
         else if (u.rich_menu) await this.setMenu(userId, u.rich_menu);
       } else {
         await this.upsertUser(userId, { display_name: name, followed_at: this.now() });
@@ -333,7 +336,14 @@ export class Engine {
       const data = new URLSearchParams(ev.postback?.data || '');
       const key = data.get('r');
       await this.log(userId, 'postback', ev.postback?.data || '');
-      const r = key && REPLIES[key];
+      const r = knownButton(ev) && REPLIES[key];
+      // 続けて押されても、案内は 10 分に 1 回だけ（記録は毎回残す。通知の回数は notifyStaff が決める）
+      const text = OLD_BUTTON.messages[0].text;
+      if (!r && row) {
+        const u = await this.getUser(userId);
+        const told = await this.db.prepare("SELECT 1 AS x FROM messages WHERE user_id=? AND direction='out' AND body=? AND at>? LIMIT 1").bind(userId, text, this.now() - 10 * MIN).first();
+        try { if (!told) await reply(await this.render(u, OLD_BUTTON.messages)); } finally { if (isNew) await this.notifyStaff(u, row); }
+      }
       if (r) {
         const u = await this.getUser(userId);
         await reply(await this.render(u, r.messages || []));

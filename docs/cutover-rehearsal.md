@@ -32,7 +32,7 @@ PC の作業フォルダは、`main` の最新と同じ版にしてから始め�
 
 ## 3. 件数と SQL を作る（Claude）
 
-`<書き出し>` は 2 のファイル、`<トークン>` は一時ファイル、`<止めた時刻>` は予行では**書き出しを始めた時刻**です。
+`<書き出し>` は 2 のファイル、`<トークン>` は一時ファイル、`<止めた日時>` は予行では**書き出しを始めた日時**です。`"2027-01-04 09:10"` のように、日付も入れます（時刻だけだと、エラーで止まります）。
 
 ```
 # 読み取りだけ：表示中のメニューと、友だちの照合
@@ -43,25 +43,35 @@ node scripts/fetch-followers.mjs <書き出し> <トークン> import-data/follo
 node scripts/d1-check.mjs --save import-data/scenarios-rehearsal.json "SELECT id,data,enabled,rev FROM scenarios"
 
 # 友だち・タグ・再開する人の SQL（書き込みなし）
-node scripts/cutover.mjs <書き出し> --from "<止めた時刻>" --until "<止めた時刻>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
+node scripts/cutover.mjs <書き出し> --from "<止めた日時>" --until "<止めた日時>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
 
 # 増えた履歴だけのファイル（書き込みなし。--upload はしない）
 node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehearsal --prefix rehearsal --after import-data/chunks --match import-data/followers-rehearsal/match.json
+#    「LINE の ID が変わった人」が出たら、当日の前に直しておく（人数と直し方を Ryota に伝える）
 
 # 取れない画像の確認（取得できるかだけを調べ、書き込みなし）。出た「失敗した画像」のキーを控え、当日と比べる
 node scripts/copy-chat-media.mjs import-data/chunks-rehearsal/media.json --bucket anchorage-line-media --check
 
 # 2 回目（最後の差分）の練習：ブラウザで run({ fresh: true }) → save() のあと。書き込みなし
+node scripts/link-menus.mjs --read <トークン> --out import-data/menus-rehearsal2
 node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
-node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ日時>" --until "<1回目と同じ日時>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal2/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+
+# 最後の差分の履歴づくりも試す（書き込みなし。時間と、エラーが無いことを見る。1 回目で --accept-moved を使ったときは、ここにも付ける）
+node scripts/import-proline.mjs <2回目の書き出し> --chunks import-data/chunks-rehearsal2 --prefix rehearsal2 --after import-data/chunks --after import-data/chunks-rehearsal --match import-data/followers-rehearsal2/match.json
 
 # 確認の SQL が、この PC から動くか（本番 D1 の読み取り。許可のあと。まだ何も入れていないので「この回の印 0」が正しい）
 node scripts/d1-check.mjs import-data/cutover-rehearsal/check.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-last.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-start.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/tried.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/moved.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/state.sql
 ```
 
 **予行で作った `cutover-rehearsal/` の SQL は、当日に使いません。** 当日の最新の書き出しから作り直します。
+
+`check-last.sql`・`tried.sql`・`moved.sql`・`state.sql` は、予行ではまだ何も入れていないので、分かるのは**エラーなく動くことだけ**です。結果には「動いた」と書きます。中身の正しさは、作り物のデータのテスト（`npm test`）と手元の D1 で確かめたもので、本番のデータでは NOT RUN です。
 
 ## 4. 突き合わせの表
 
@@ -140,5 +150,7 @@ LINE 公式の友だち数（2,815）とは合いません。プロラインに�
 | 再開する人の突き合わせ | NOT RUN |
 | 抜き取り 10 人以上 | NOT RUN |
 | 当日の時間の見込み | NOT RUN |
+| プロラインの古いメニューのタブと、質問のボタンの中身（`r=…` で始まらないこと。始まるものがあれば、CRM の別の答えになるので直す）。質問ごとに、答えとボタンの値の対応を控える | NOT RUN |
+| 「会員登録完了」の 1 通目から 21 番の 1 通目までの時間（1 人分。1 時間後なら想定どおり。翌日の 18:00 なら、再開の計算を直す） | NOT RUN |
 
-終わったら、本番トークンの一時ファイルを消します（当日にもう一度作ります）。
+本番トークンの一時ファイルは、当日も使うので残します。切替が終わり、元に戻さないと決めたら消します。
