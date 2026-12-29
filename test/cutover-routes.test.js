@@ -155,7 +155,8 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   assert.deepEqual(two.late.map((x) => [x.id, x.履歴なし]), [['c8', true]]); // 友だちになっただけの人も、確かめる一覧に出す
   // 小分けにして流しても（d1-apply.mjs）、同じ結果になる
   const cut = pieces(g['last-users.sql'], 1500); assert.ok(cut.length > 3); assert.equal(cut.join('\n'), g['last-users.sql']); assert.equal(pieces(g['last-users.sql'], 50), null);
-  for (const x of cut) run(x); run(g['last-users.sql']);
+  // どこで止まっても、続きのある人の保留は消えない（止まっている間に CRM が動かしても、続きが残る）
+  for (const x of cut) { run(x); assert.equal((await rows(`SELECT id FROM enrollments WHERE status='held' AND user_id='${U[0]}'`)).length, 1); } run(g['last-users.sql']);
   assert.deepEqual(await rows('SELECT user_id,store,member,blocked FROM users ORDER BY user_id'), [[0, 'ohashi,0,0'], [1, 'hakata,1,0'], [2, 'arae,0,0'], [3, 'hakata,0,0'], [4, ',0,0'], [5, 'ohashi,0,0'], [6, 'ohashi,0,1'], [7, 'ohashi,0,0']].map(([i, x]) => `${U[i]},${x}`));
   assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[1]}' ORDER BY tag`), ['メンバー', '博多']); assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[4]}'`), []);
   // 保留は 2 回目の内容。4 は 1 回目のまま、5 には足さない

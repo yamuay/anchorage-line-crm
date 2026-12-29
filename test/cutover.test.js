@@ -175,6 +175,12 @@ test('入会完了: 店舗やアクティブの質問に答えていない人に
     await e.upsertUser(U(1), {}); await e.enroll(U(1), q); await e.enroll(U(1), done);
     assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), [done]);
   }
+  // 配信を止めている間に大橋などの申込をして、別の店舗に入会した人にも、申込フォームは送らない
+  for (const form of ['35', '36', '38', '39']) for (const done of ['37', '40', '41', '42']) {
+    const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} });
+    await e.upsertUser(U(1), {}); await e.enroll(U(1), form); await e.enroll(U(1), done);
+    assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), [done]);
+  }
 });
 
 test('再開位置: まだ始まっていない人は、画面で先頭に足した通から始める', () => {
@@ -247,6 +253,9 @@ test('切り戻しの今の位置: 朝のままの人は出さず、送った人
   { const d = { contacts: [data.contacts[1]], rooms: { b: [sent('21', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }), u = x.held[0].user_id; assert.deepEqual(x.held.map((y) => y.scenario), ['21']);
     run(`DELETE FROM enrollments WHERE user_id='${u}'`); run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${u}','33',1,${t},'held',${STOP + 1000})`); await e.upsertUser(u, { store: 'ohashi' });
     assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === u).map((y) => [y.理由, y.プロラインですること.split('番')[0]]), [['プロラインにだけ残る', '21'], ['そのまま', '33']]); }
+  // 会員なのに、見込み客向けの配信がプロラインにだけ残っていれば「外す」。会員でなければ決めつけない
+  { const d = { contacts: [data.contacts[1]], rooms: { b: [sent('33', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }), u = x.held[0].user_id; assert.deepEqual(x.held.map((y) => y.scenario), ['33']); run(`DELETE FROM enrollments WHERE user_id='${u}'`);
+    for (const [member, act] of [[1, '外す'], [0, 'プロラインにだけ残る']]) { await e.upsertUser(u, { member }); assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === u).map((y) => y.理由), [act]); } }
   // 今のシナリオを止めてあるときも、次を自動では始めない
   { const x = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000, scenarios: [{ id: '30', enabled: 0, rev: 1, data: null }] }); assert.match((await DB.prepare(x.files['state.sql']).all()).results.find((y) => y.user_id === U(9) && y.理由 === '外して続きから').プロラインですること, /止めているので/); }
   // 止めてある次のシナリオは、自動では始めない。通を足した番号は、プロラインの番号も並べる

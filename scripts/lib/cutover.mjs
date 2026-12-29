@@ -122,7 +122,7 @@ x AS (SELECT p.user_id, p.display_name, p.blocked, p.store, p.member, p.rich_men
     CASE WHEN sc.off=1 OR (e.step>=sc.n AND nx.off=1) THEN 1 ELSE 0 END AS off, nx.id IS NOT NULL AND nx.name='作ったシナリオ' AS nextown,
     (SELECT f.scenario FROM e f JOIN joins j ON j.id=f.scenario WHERE f.user_id=p.user_id AND f.step=0 AND f.status IN ('held','active') LIMIT 1) AS joining,
     (SELECT COUNT(*) FROM e f JOIN joins j ON j.id=f.scenario WHERE f.user_id=p.user_id AND f.step=0 AND f.status IN ('held','active')) AS joincount,
-    CASE WHEN p.blocked=1 THEN 'ブロック中' WHEN e.id IS NULL THEN 'シナリオなし' WHEN e.status='proline' THEN CASE WHEN EXISTS (SELECT 1 FROM e f JOIN stops t ON t.a=f.scenario AND t.b=e.scenario WHERE f.user_id=p.user_id AND f.status<>'proline' AND f.created_at<>${run}) THEN '外す' ELSE 'プロラインにだけ残る' END WHEN e.status NOT IN ('held','active') THEN '外す' WHEN e.same OR e.status='held' THEN 'そのまま'
+    CASE WHEN p.blocked=1 THEN 'ブロック中' WHEN e.id IS NULL THEN 'シナリオなし' WHEN e.status='proline' THEN CASE WHEN (p.member=1 AND e.scenario IN ('1','4','26','25','33','53','30')) OR EXISTS (SELECT 1 FROM e f JOIN stops t ON t.a=f.scenario AND t.b=e.scenario WHERE f.user_id=p.user_id AND f.status<>'proline' AND f.created_at<>${run}) THEN '外す' ELSE 'プロラインにだけ残る' END WHEN e.status NOT IN ('held','active') THEN '外す' WHEN e.same OR e.status='held' THEN 'そのまま'
       WHEN e.step>=sc.n AND (sc.next IS NULL OR EXISTS (SELECT 1 FROM e f WHERE f.user_id=p.user_id AND f.scenario=sc.next AND f.status IN ('held','active'))
         OR EXISTS (SELECT 1 FROM e f JOIN sc g ON g.id=f.scenario WHERE f.user_id=p.user_id AND f.status IN ('held','active') AND f.step>=g.n AND g.next=sc.next AND (f.next_at<e.next_at OR (f.next_at=e.next_at AND f.id<e.id)))) THEN '外す' ELSE '外して続きから' END AS act,
     e.status IN ('held','active') AND e.step>0 AND e.same=0 AND NOT EXISTS (SELECT 1 FROM held h WHERE h.user_id=e.user_id AND h.scenario=e.scenario AND h.step>=e.step AND e.created_at=${run})
@@ -166,9 +166,11 @@ FROM x ORDER BY x.user_id, CASE x.act WHEN '外す' THEN 0 WHEN 'プロライン
           ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),
           `UPDATE users SET blocked=${Number(u.blocked)}, store=${str(u.store)}, member=${Number(u.member)}, rich_menu=${str(u.rich_menu)}, display_name=COALESCE(${str(u.display_name)},display_name), followed_at=COALESCE(${Number.isSafeInteger(u.followed_at) ? u.followed_at : 'NULL'},followed_at) WHERE user_id=${id} AND ${mine};\n`,
         ]; }),
-        // 1 回目の保留は、位置が変わった・続きが無くなった・結び付かなくなった人もいるので、いったん全部消して 2 回目の内容を入れる（手で止めたものは戻らない）
-        `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')};\n`,
-        hold, `INSERT OR REPLACE INTO flags (name,value) VALUES ('cutover_done','${now}');\n`,
+        // 保留を 2 回目の内容にする（手で止めたものは戻らない）。足す → 位置を直す → 要らないものを消す、の順。途中で止まっても、前の保留が残っているので、続きが消えない
+        hold,
+        `UPDATE enrollments SET step=h.step, next_at=h.next_at FROM (WITH ${HELD} SELECT * FROM held) h WHERE h.user_id=enrollments.user_id AND h.scenario=enrollments.scenario AND enrollments.status='held' AND enrollments.created_at=${run} AND (enrollments.step<>h.step OR enrollments.next_at<>h.next_at) AND NOT ${touched('enrollments.user_id')};\n`,
+        `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')} AND (EXISTS (SELECT 1 FROM users b WHERE b.user_id=enrollments.user_id AND b.blocked=1) OR (user_id,scenario) NOT IN (WITH ${HELD} SELECT user_id, scenario FROM held WHERE user_id IS NOT NULL));\n`,
+        `INSERT OR REPLACE INTO flags (name,value) VALUES ('cutover_done','${now}');\n`,
       ].join(''),
       // 1 人ずつ決める人（読むだけ）
       'check-last.sql': people.length ? `WITH ${HELD},

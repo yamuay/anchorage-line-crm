@@ -32,7 +32,7 @@ PC の作業フォルダは、`main` の最新と同じ版にしてから始め�
 
 ## 3. 件数と SQL を作る（Claude）
 
-`<書き出し>` は 2 のファイル、`<トークン>` は一時ファイル、`<止めた時刻>` は予行では**書き出しを始めた時刻**です。
+`<書き出し>` は 2 のファイル、`<トークン>` は一時ファイル、`<止めた日時>` は予行では**書き出しを始めた日時**です。`"2027-01-04 09:10"` のように、日付も入れます（時刻だけだと、エラーで止まります）。
 
 ```
 # 読み取りだけ：表示中のメニューと、友だちの照合
@@ -43,7 +43,7 @@ node scripts/fetch-followers.mjs <書き出し> <トークン> import-data/follo
 node scripts/d1-check.mjs --save import-data/scenarios-rehearsal.json "SELECT id,data,enabled,rev FROM scenarios"
 
 # 友だち・タグ・再開する人の SQL（書き込みなし）
-node scripts/cutover.mjs <書き出し> --from "<止めた時刻>" --until "<止めた時刻>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
+node scripts/cutover.mjs <書き出し> --from "<止めた日時>" --until "<止めた日時>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
 
 # 増えた履歴だけのファイル（書き込みなし。--upload はしない）
 node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehearsal --prefix rehearsal --after import-data/chunks --match import-data/followers-rehearsal/match.json
@@ -55,7 +55,7 @@ node scripts/copy-chat-media.mjs import-data/chunks-rehearsal/media.json --bucke
 # 2 回目（最後の差分）の練習：ブラウザで run({ fresh: true }) → save() のあと。書き込みなし
 node scripts/link-menus.mjs --read <トークン> --out import-data/menus-rehearsal2
 node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
-node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal2/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ日時>" --until "<1回目と同じ日時>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal2/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
 
 # 最後の差分の履歴づくりも試す（書き込みなし。時間と、エラーが無いことを見る。1 回目で --accept-moved を使ったときは、ここにも付ける）
 node scripts/import-proline.mjs <2回目の書き出し> --chunks import-data/chunks-rehearsal2 --prefix rehearsal2 --after import-data/chunks --after import-data/chunks-rehearsal --match import-data/followers-rehearsal2/match.json
