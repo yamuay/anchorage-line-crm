@@ -194,7 +194,7 @@ test('切り戻しの一覧: 送信済みと、進めたのに記録が無い・
 test('確認用の SQL: 読むだけのものだけを通し、人の ID は画面に出さない', () => {
   const f = none(); for (const k of ['check.sql', 'tried.sql']) assert.ok(readOnly(f[k]), k);
   for (const k of ['1-clear-test.sql', '3-held.sql', 'stop.sql']) assert.equal(readOnly(f[k]), null, k);
-  for (const x of ['WITH a AS (SELECT 1) DELETE/**/FROM t', 'WITH a AS (SELECT 1) DELETE"t"', 'SELECT 1 -- x\n']) assert.equal(readOnly(x), null, x); for (const x of SAVES) assert.equal(readOnly(x), x);
+  for (const x of ['WITH a AS (SELECT 1) DELETE/**/FROM t', 'WITH a AS (SELECT 1) DELETE"t"', 'SELECT 1 -- x\n']) assert.equal(readOnly(x), null, x); for (const x of Object.values(SAVES)) assert.equal(readOnly(x), x);
   assert.equal(readOnly('-- 確かめる人はいません\n'), '');
   const s = summary([{ 編集されたシナリオ: 0, user_id: 'Uaaa', 内容: '44#3', 結果: '送信済み' }, { 編集されたシナリオ: 0, user_id: 'Ubbb', 内容: '44#3: timeout', 結果: '不明' }]);
   assert.deepEqual(s, { 編集されたシナリオ: 0, 行数: 2, 人数: 2, 内訳: { '送信済み 44#3': 1, '不明 44#3（失敗の記録）': 1 } });

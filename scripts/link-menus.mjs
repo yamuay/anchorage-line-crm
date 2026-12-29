@@ -107,9 +107,11 @@ if (defaultId) { const r = await api('POST', `user/all/richmenu/${defaultId}`); 
 // 一括リンクは受付後に順に反映されるため、少し待って全員分を読み直す
 await new Promise((s) => setTimeout(s, 15000));
 const want = new Map(groups.flatMap(([id, us]) => us.map((u) => [u, id]))), { got, failed } = await currentMenus(want.keys());
-const ok = [...want].filter(([u, id]) => got[u] === id).length;
+const wrong = [...want].filter(([u, id]) => got[u] !== id).map(([u]) => u);
 // 外した人と既定のメニューも読み直す
-const off = await currentMenus(unlink), still = unlink.filter((u) => off.got[u] !== null).length;
+const off = await currentMenus(unlink), still = unlink.filter((u) => off.got[u] !== null);
+// ブロックした人には付けられない。友だちの一覧にいない人だけなら、失敗にしない
+const friends = wrong.length || still.length ? new Set(await followers()) : new Set(), left = [...wrong, ...still].filter((u) => friends.has(u)).length;
 const def = await api('GET', 'user/all/richmenu'), defOk = defaultId ? def.status === 200 && def.body.richMenuId === defaultId : def.status === 404;
-console.log(JSON.stringify({ 反映を確認: ok, 未反映: want.size - ok, 外れていない人: still, 既定のメニュー: defOk ? '合っている' : '違う', 確認できず: failed + off.failed, 失敗したリクエスト: bad }));
-process.exit(bad || ok < want.size || still || !defOk ? 1 : 0);
+console.log(JSON.stringify({ 反映を確認: want.size - wrong.length, 未反映: wrong.length, 外れていない人: still.length, うち今も友だちの人: left, 既定のメニュー: defOk ? '合っている' : '違う', 確認できず: failed + off.failed, 失敗したリクエスト: bad }));
+process.exit(bad || left || !defOk ? 1 : 0);

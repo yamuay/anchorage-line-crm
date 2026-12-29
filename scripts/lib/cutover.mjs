@@ -34,12 +34,16 @@ export function buildCutover(data, r, { until, from = until, idMap = {}, menus =
     }
   }
   // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
-  // そのため、止め始めた日の 0:00（日本時間）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
-  const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST;
+  // そのため、止め始めた日の前の日の 17:30（日本時間。前の日の 18:00 に送るはずだった分も見るため）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
+  const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST - 6.5 * 3600e3;
+  // 一斉配信（同じものが 50 人以上に出ている）は「動き」に数えない。除いた数は画面に出す
+  const same = (m) => String(m.message_template_id ?? m.content ?? ''), many = {};
+  for (const c of data.contacts) for (const k of new Set((data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= day && directionOf(m) !== 'in' && !STEP_OF.has(m.message_template_id)).map(same))) many[k] = (many[k] || 0) + 1;
+  const mass = Object.keys(many).filter((k) => k && many[k] >= 50);
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
-    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));
+    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id) && (directionOf(m) === 'in' || !mass.includes(same(m))))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));
     const none = !data.rooms?.[c.id]?.length;
-    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 止め始める前だけ: !none && room.every((m) => timeOf(m) < from), 再開するシナリオ: held.filter((h) => h.user_id === (lineIdOf(c.profile_url) || idMap[c.id])).map((h) => h.scenario).join('、'), 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
+    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 止め始める前だけ: !none && room.every((m) => timeOf(m) < from), プロラインからの予定: held.filter((h) => h.user_id === (lineIdOf(c.profile_url) || idMap[c.id])).map((h) => h.scenario).join('、'), 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
   });
   const t = Number(until), ID = /^U[0-9a-f]{32}$/;
   for (const h of held) if (!ID.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');
@@ -94,7 +98,7 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
   };
-  const base = { users, held, late, noId, state, run, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
+  const base = { users, held, late, mass: mass.map((k) => many[k]), noId, state, run, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
   if (users.some((u) => !ID.test(u.user_id))) throw new Error('友だちの ID に、正しくない値があります');
   if (first) {
     // 最後の差分。1 回目のあとに増えた人・変わった人（あとから LINE の ID と結び付いた人を含む）を直し、保留は 2 回目の内容で入れ直す

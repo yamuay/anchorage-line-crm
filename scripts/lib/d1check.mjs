@@ -5,8 +5,8 @@ export function readOnly(text) {
   // 途中の注釈（-- と /*）は、命令を隠せるので通さない
   return /^(SELECT|WITH)\s/i.test(sql) && !/;|--|\/\*/.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|PRAGMA|ATTACH|DETACH|VACUUM|REINDEX)\b/i.test(sql) ? sql : null;
 }
-// --save で書き出してよいもの
-export const SAVES = ['SELECT id,data,enabled,rev FROM scenarios', 'SELECT key,n,status,inserted FROM import_chunks', 'SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL'];
+// --save で書き出してよいもの（ファイル名 → SQL）。前の結果を消すので、手順書にある名前だけにする
+export const SAVES = { 'scenarios.json': 'SELECT id,data,enabled,rev FROM scenarios', 'scenarios-rehearsal.json': 'SELECT id,data,enabled,rev FROM scenarios', 'import-rows.json': 'SELECT key,n,status,inserted FROM import_chunks', 'users-menu.json': 'SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL' };
 // ID の入る結果は、理由・内容ごとの人数だけにする
 export function summary(rows) {
   if (!rows.some((r) => 'user_id' in r)) return rows[0] ?? {};

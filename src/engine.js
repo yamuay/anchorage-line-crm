@@ -150,14 +150,16 @@ export class Engine {
     if (!sc.enabled) { await this.log(userId, 'skip', `停止中のシナリオ ${scenarioId}`); return false; }
     const active = await this.db.prepare("SELECT id FROM enrollments WHERE user_id=? AND scenario=? AND status IN ('active','held')").bind(userId, scenarioId).first();
     if (active) return true; // 進行中・保留中（切替時に続きから再開する分）なら二重登録しない
-    for (const s of sc.stopOnStart || []) await this.stopScenario(userId, s);
     const now = this.now();
     const at = viaNext ? now : computeAt(now, sc.start, this.tz);
     // 上の確認のあとに、別の処理（切替の SQL など）が同じシナリオを入れていたら、二重に入れない
-    const r = await this.db.prepare(`INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) SELECT ?1,?2,0,?3,'active',?4
-      WHERE NOT EXISTS (SELECT 1 FROM enrollments WHERE user_id=?1 AND scenario=?2 AND status IN ('active','held'))`)
-      .bind(userId, scenarioId, at, now).run();
-    if (r.meta?.changes === 0) return true;
+    // このとき、ほかのシナリオも止めない（停止と登録は、1 つのまとまりで行う）
+    const none = "NOT EXISTS (SELECT 1 FROM enrollments WHERE user_id=?1 AND scenario=?2 AND status IN ('active','held'))";
+    const r = (await this.db.batch([
+      ...(sc.stopOnStart || []).filter((s) => s !== scenarioId).map((s) => this.db.prepare(`UPDATE enrollments SET status='cancelled' WHERE user_id=?1 AND scenario=?3 AND status IN ('active','held') AND ${none}`).bind(userId, scenarioId, s)),
+      this.db.prepare(`INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) SELECT ?1,?2,0,?3,'active',?4 WHERE ${none}`).bind(userId, scenarioId, at, now),
+    ])).at(-1);
+    if (r?.meta?.changes === 0) return true;
     await this.log(userId, 'enroll', scenarioId);
     return true;
   }

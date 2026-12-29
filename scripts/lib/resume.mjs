@@ -47,6 +47,11 @@ export function resumePoints(room, until, from = until) {
     if (computeAt(x.at, PROLINE_WAIT[`${scenario}#${x.index}`] || after) < from - GRACE) continue; // 予定を過ぎても送られていない＝止まっている
     out.push({ scenario, step, next_at: computeAt(x.at, after) });
   }
+  // 別のシナリオの通と一緒に始まるシナリオ（4・35・36・38・39 番のあとの 44 番は 10 分後）。始まる前に止めた人は、1 通目の記録が無いので、ここで足す
+  for (const x of sent) for (const s of SCENARIOS[x.scenario].steps[x.index].startOthers || []) {
+    const at = computeAt(x.at, SCENARIOS[s].start);
+    if (at >= from - GRACE && !out.some((o) => o.scenario === s) && !sent.some((y) => y.at >= x.at && (y.scenario === s || (STOPS[y.scenario] || []).includes(s)))) out.push({ scenario: s, step: 0, next_at: at });
+  }
   // キーワードで始まり、まだ1通目（3日後）が送られていない「入会特典クーポン」
   const kw = keywords.at(-1);
   if (kw != null) {
