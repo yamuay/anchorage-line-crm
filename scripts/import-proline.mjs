@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 
 import { execFile, execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { IMPORT_COLS } from '../src/importer.js';
-import { chunks, convertAll, freshMessages, toSql } from './lib/proline.mjs';
+import { chunks, convertAll, freshMessages, timeOf, toSql } from './lib/proline.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
@@ -115,7 +115,12 @@ if (chunkDir) {
   writeFileSync(join(chunkDir, 'media.json'), JSON.stringify(Object.fromEntries(r.media), null, 1));
   console.log(`履歴 ${fresh.length}件を ${list.length}ファイル（${(size / 1e6).toFixed(1)}MB）に分けました`);
   writeFileSync(join(chunkDir, 'unsure.json'), JSON.stringify(unsure));
-  console.log(`総件数で確かめられない部屋（unsure.json）: 初めての部屋 ${unsure.初めての部屋.length}、前の分はある部屋 ${unsure.前の分はある部屋.length}。0 でなければ docs/cutover-rehearsal.md の「増えた履歴」のとおりに画面と比べる`);
+  // 画面と比べる人を選ぶ。初めての部屋は全員、前の分はある部屋は、履歴の多い3人と、最後の1通が新しい5人
+  const rooms = new Map(data.contacts.map((c) => { const t = (data.rooms?.[c.id] || []).map(timeOf).filter((x) => x != null); return [String(c.id), { id: c.id, 名前: c.displayName, 件数: t.length, 最初: t.reduce((a, b) => Math.min(a, b), Infinity), 最後: t.reduce((a, b) => Math.max(a, b), 0) }]; }));
+  const old = unsure.前の分はある部屋.map((id) => rooms.get(String(id))).filter(Boolean), jst = (x) => (Number.isFinite(x) && x ? new Date(x + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ') : null);
+  const pick = [...new Set([...unsure.初めての部屋.map((id) => rooms.get(String(id))).filter(Boolean), ...[...old].sort((a, b) => b.件数 - a.件数).slice(0, 3), ...[...old].sort((a, b) => b.最後 - a.最後).slice(0, 5)])];
+  writeFileSync(join(chunkDir, 'compare.json'), JSON.stringify(pick.map((x) => ({ ...x, 最初: jst(x.最初), 最後: jst(x.最後) })), null, 1));
+  console.log(`総件数で確かめられない部屋: 初めての部屋 ${unsure.初めての部屋.length}、前の分はある部屋 ${unsure.前の分はある部屋.length}。画面と比べる人: ${pick.length}（compare.json。名前と日時が入る）`);
 }
 if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);

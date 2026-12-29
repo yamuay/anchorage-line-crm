@@ -79,7 +79,7 @@
     return o;
   };
 
-  function check() {
+  function check({ sameCount } = {}) {
     const contacts = state.contacts || [], msgs = Object.values(state.rooms).flat(), names = contacts.flatMap((c) => c.tags.map((t) => t.name));
     const result = {
       友だち: contacts.length, ブロック中: contacts.filter((c) => !c.is_follow).length, LINEのIDがある人: contacts.filter((c) => /image_U[0-9a-f]{32}/.test(c.profile_url || '')).length,
@@ -90,7 +90,8 @@
     result.履歴が0件の人 = empty; result.総件数を確かめられない部屋 = Object.keys(state.rooms).filter((id) => state.unsure[id]).length;
     // 総件数が分からない部屋の件数が、同じ大きな数でそろっているのは、1 回に返す上限で切れている疑い
     const sizes = Object.keys(state.rooms).filter((id) => state.unsure[id]).map((id) => state.rooms[id].length), top = sizes.reduce((a, b) => Math.max(a, b), 0);
-    if (top >= 20 && sizes.filter((n) => n === top).length >= 3) ng.push(`いちばん多い ${top} 件ちょうどの部屋が ${sizes.filter((n) => n === top).length} つある（途中で切れている疑い）`);
+    // 画面で全部あると確かめたときだけ、save({ sameCount: その件数 }) で通す
+    if (top >= 20 && top !== sameCount && sizes.filter((n) => n === top).length >= 3) ng.push(`いちばん多い ${top} 件ちょうどの部屋が ${sizes.filter((n) => n === top).length} つある（途中で切れている疑い）`);
     if (!contacts.length) ng.push('友だちが 0 人');
     if (new Set(contacts.map((c) => c.id)).size !== contacts.length) ng.push('同じ友だちが 2 回入っている');
     if (contacts.some((c) => c.id == null || typeof c.is_follow === 'undefined')) ng.push('友だちの id か is_follow が無い');
@@ -153,8 +154,8 @@
       const rooms = Object.entries(state.rooms);
       return [`{"exported_at":${JSON.stringify(new Date().toISOString())},"unsure":${JSON.stringify(Object.keys(state.rooms).filter((id) => state.unsure[id]))},"contacts":${JSON.stringify(state.contacts)},"rooms":{`, ...rooms.map(([id, l], i) => `${i ? ',' : ''}${JSON.stringify(id)}:${JSON.stringify(l)}`), '}}'];
     },
-    save({ force = false } = {}) {
-      const r = check();
+    save({ force = false, sameCount } = {}) {
+      const r = check({ sameCount });
       if (r.問題.length && !force) { console.error(`保存を止めました: ${r.問題.join(' ／ ')}`); return r; }
       const a = document.createElement('a'), d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replaceAll('-', '');
       a.href = URL.createObjectURL(new Blob(exportProline.parts(), { type: 'application/json' })); a.download = `proline-export-${d}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
