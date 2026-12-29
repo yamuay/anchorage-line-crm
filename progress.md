@@ -12,7 +12,8 @@
 - **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
 - **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
 - **Codex 呼び出し**: OPS-003-A2（2/10、`08ffe9f`、パッチ SHA-256 `0bb094b4e48620cf2d9cef5d1ba8f760b99ee37221a25ed23320f51a4ba9293e`）FAIL（P1 2）。D1 の復元の手順を直した（対象のチャネルを先に確かめる、結果が分からない予約返信を自動の送信から外す）。要約は `review_feedback/OPS-003_A2_summary.md`
-- **NOT RUN**: A2 の修正の Codex レビュー（A3）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **Codex 呼び出し**: OPS-003-A3（3/10、`42ff3e1`、パッチ SHA-256 `25ff4c1a1d9bcb1d69f3915bacf157ec16cf147b04d9a7493cf428760ce23ca2`）FAIL（P1 2・P2 1）。D1 の復元の手順で、もともと止めていた配信を再開しない・始まっていた一斉配信を送り直さないようにした。要約は `review_feedback/OPS-003_A3_summary.md`
+- **NOT RUN**: A3 の修正の Codex レビュー（A4）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
 
