@@ -139,7 +139,7 @@
 1. プロラインから、友だちと12/19以降の履歴を書き出す。あわせて、今お客様に表示されているメニューを本番LINEから読み取る
 2. テスト用のデータをCRMから消す
 3. 友だち・タグ・店舗・会員状態と、増えた履歴を取り込む。**履歴は、`compare.json` の人をプロラインの画面と比べて（あなた）、合っていたら取り込む**
-4. シナリオの続きは「保留」で入れる（まだ送信されません）。`check.sql` で、「停止中 1、この回の印 1、理由の分からないもの 0、前からの続き 0」を確かめる
+4. シナリオの続きは「保留」で入れる（まだ送信されません）。`check.sql` で、「停止中 1、この回の印 1、理由の分からないもの 0、位置がちがうもの 0、前からの続き 0」を確かめる
 5. 人数と件数をプロラインと照合し、結果を報告する。配信途中の人数は、プロラインの各シナリオの「進行中」「足止め」の人数と比べる（表は `docs/cutover-rehearsal.md` の4）。増えた履歴は5分に1ファイルずつ入るので、終わったら `check-import.mjs` で全部入ったことを確かめる
 
 本番LINEの読み取りとメニューの切り替えには、アクセストークンが必要です。手順1の後に、前回と同じ形の一時ファイル `%USERPROFILE%\line-richmenu.json` を作ってください。切り替えが終わったら削除します。
@@ -202,7 +202,7 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
    - 終わったら、直した人数をあなたに伝える
 3. 全員のリッチメニューをCRM用に切り替える。**切り替えの直前に、CRMから今のメニューを書き出して使う**（Webhookを変えたあとにCRMがメニューを変えた人を、古いものに戻さないため）
 4. **始めてよいかを決める。** 配信は夕方17:45ごろからなので、**17:30までに**1〜3が終わらなければ、始めずにあなたと相談する。ここまでは、CRMからシナリオを1通も送っていないので、プロラインに戻しても二重になりません
-5. 保留を解除し（2回目のフォルダの `4-start.sql`。12/19時点では70人が配信途中でした）、`check-start.sql` で「停止中 1、この回の印 1、理由の分からないもの 0、残った保留 0」を確かめてから、「設定」で「配信を再開する」を押す。保留が残っていると、再開のボタンは断ります
+5. 保留を解除し（2回目のフォルダの `4-start.sql`。12/19時点では70人が配信途中でした）、`check-start.sql` で「停止中 1、この回の印 1、理由の分からないもの 0、位置がちがうもの 0、残った保留 0」を確かめ、「手で止めた」が1人ずつ決めた数と同じことも確かめてから、「設定」で「配信を再開する」を押す。保留が残っていると、再開のボタンは断ります
    - 残っていたら、`4-start.sql` をもう一度流して確かめ直す（何度流しても同じ）。数が合わないときは再開しない
 
 ### 手順8 店舗のQRコードを差し替える（あなた）
@@ -290,6 +290,7 @@ CRMとプロラインの両方で動きがあったあとなので、1人ずつ�
 ---
 
 ## Claude用：当日のコマンド
+PowerShell の「>」でファイルを作らない（文字コードが変わり、読めなくなる）。D1 の書き出しは `d1-check.mjs --save` を使う。
 
 ```
 # 1. 先に、管理画面で「配信をすべて止める」を押しておく（手順2の0。最後まで停止中のまま）
@@ -299,7 +300,7 @@ node scripts/fetch-followers.mjs <新しい書き出し> <トークンの一時�
 
 # 2. 集計を確認 → SQLを作る（--until はプロラインの配信を止めた時刻）
 #    画面で編集したシナリオを先に書き出す（編集後の位置から再開するため。省略すると止まる）
-npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios.json
+node scripts/d1-check.mjs --save import-data/scenarios.json "SELECT id,data,enabled,rev FROM scenarios"
 # 書き出しは scripts/export-proline.browser.js（手順は docs/cutover-rehearsal.md の2）。--until は予行の値を使い回さない
 node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --match import-data/followers-0106/match.json --scenarios import-data/scenarios.json --menus import-data/menus/menus.json --out import-data/cutover
 
@@ -309,7 +310,7 @@ node scripts/import-proline.mjs <新しい書き出し> --chunks import-data/chu
 node scripts/copy-chat-media.mjs import-data/chunks-0106/media.json --bucket anchorage-line-media
 node scripts/import-proline.mjs --upload import-data/chunks-0106 --bucket anchorage-line-media --db anchorage-line-crm --yes
 # 全部入ったかを確かめる（これまでに入れたフォルダを全部並べる。「完了」以外なら進まない）
-npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT key,n,status,inserted FROM import_chunks" > import-data/import-rows.json
+node scripts/d1-check.mjs --save import-data/import-rows.json "SELECT key,n,status,inserted FROM import_chunks"
 node scripts/check-import.mjs import-data/import-rows.json import-data/chunks import-data/chunks-0106
 #   前日にも入れたとき：… import-data/chunks import-data/chunks-0105 import-data/chunks-0106 ／ 最後の差分のあと：そのうしろに import-data/chunks-0106b も足す
 
@@ -324,23 +325,28 @@ node scripts/d1-check.mjs import-data/cutover/check.sql
 #    2-users.sql を流す前に作り直したくなったときだけ、Ryota の許可を得て `DELETE FROM flags WHERE name='cutover'` で印を消し、新しいフォルダの 1-clear-test.sql から始める。流したあとは、作り直さず --since で直す
 
 # 5. 本番のメニューを作り、D1に登録
-node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> > import-data/richmenus.sql
+node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> --out import-data/richmenus.sql
 
 # 6. 動作確認の後（「停止中」のまま）：もう一度書き出す（run({ fresh: true })）
 node scripts/link-menus.mjs --read <トークンの一時ファイル> --out import-data/menus-last
 node scripts/fetch-followers.mjs <最後の書き出し> <トークンの一時ファイル> import-data/followers-last
 node scripts/import-proline.mjs <最後の書き出し> --chunks import-data/chunks-0106b --prefix 20270106b --after import-data/chunks --after import-data/chunks-0106 --match import-data/followers-last/match.json
+#    前日にも入れたときは --after import-data/chunks-0105 も、3 で補足を使ったときは --objects <最後の補足> も付ける（付け忘れると check-import.mjs が「完了」にならない）
 #    ★ ここで止まる：compare.json の人を、Ryota がプロラインの画面と比べる。合っていたら、3 と同じように --upload → check-import.mjs で「完了」
 node scripts/cutover.mjs <最後の書き出し> --until "2027-01-06 09:00" --match import-data/followers-last/match.json --scenarios import-data/scenarios.json --menus import-data/menus-last/menus.json --since import-data/cutover --out import-data/cutover-last
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/last-users.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-last.sql
+#    last-users.sql を流したら、書き出しも cutover-last も作り直さない（別に作った last-users.sql はエラーで止まる）。違う人が見つかったら、その人だけを直す
 #    → check-last.sql.json と late.json の人を1人ずつ決めて直す
 #    メニューの一括切り替え（元に戻すときに使う original.json は、朝の import-data/menus のもの）
-npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL" > import-data/users-menu.json
+node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/users-menu.json --ids import-data/richmenus.sql --yes
+#    ↑ の2行（書き出しと切り替え）を、続けてもう一度流す。書き出してから終わるまでの間にメニューが変わった人だけが直る
 #    → 17:30 までに終わったか、始めてよいかを決める
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/4-start.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-start.sql
+#    まちがえて先に 4-start.sql を流したら、「停止中」のまま、Ryota の許可を得て、その回の始まったものを保留に戻してから続ける（停止中なので、まだ1通も送っていない）:
+#      UPDATE enrollments SET status='held' WHERE status='active' AND created_at=<4-start.sql に書いてある番号>;
 #    → 管理画面で「配信を再開する」
 
 # 元に戻すとき：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に node scripts/d1-check.mjs import-data/cutover-last/tried.sql で送った分の一覧（まだ最後の差分を作っていなければ import-data/cutover の tried.sql）

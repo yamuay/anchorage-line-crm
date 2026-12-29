@@ -4,7 +4,7 @@
 //        できるもの: menus.json（人 → CRMのキー。cutover.mjs の --menus に渡す）、original.json（元に戻すときに使う）
 //   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users <users-menu.json> --ids <richmenus.sql> [--yes]
 //        users-menu.json は、切り替えの直前に CRM の D1 から書き出す（CRM がもう変えた人を、古いメニューに戻さないため）:
-//        npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL" > import-data/users-menu.json
+//        node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 //   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original import-data/menus/original.json [--yes]
 //   --yes がなければ件数だけを出して止まる
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -38,8 +38,7 @@ const currentMenus = async (ids) => {
 };
 const tally = (l) => l.reduce((c, k) => { c[k] = (c[k] || 0) + 1; return c; }, {});
 
-if (mode === '--read') {
-  const out = opt('--out'); if (!out) die('--out を指定してください');
+const followers = async () => {
   const ids = [];
   for (let start = ''; ;) {
     const r = await api('GET', `followers/ids?limit=1000${start ? `&start=${encodeURIComponent(start)}` : ''}`);
@@ -48,35 +47,51 @@ if (mode === '--read') {
     if (!r.body.next) break;
     start = r.body.next;
   }
+  return ids;
+};
+
+if (mode === '--read') {
+  const out = opt('--out'); if (!out) die('--out を指定してください');
+  const ids = await followers();
   const list = await api('GET', 'richmenu/list'); if (list.status !== 200) die(`メニューの一覧を取得できませんでした（${list.status}）`);
   const def = await api('GET', 'user/all/richmenu');
+  if (![200, 404].includes(def.status)) die(`既定のメニューを取得できませんでした（${def.status}）`); // 404 は「既定なし」
   const keys = keyById(list.body.richmenus), { got, failed } = await currentMenus(ids);
+  // 読めない人がいる控えで元に戻すと、その人の個別の設定を外してしまうので、控えを作らない
+  if (failed) die(`メニューを読めない人が ${failed} 人いるため、控えを作っていません。もう一度実行してください`);
   const menus = {}; for (const [u, id] of Object.entries(got)) if (keys[id]) menus[u] = keys[id];
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'menus.json'), JSON.stringify(menus));
   writeFileSync(join(out, 'original.json'), JSON.stringify({ default: def.status === 200 ? def.body.richMenuId : null, users: got }));
-  console.log(JSON.stringify({ 友だち: ids.length, 表示中のメニュー: tally(Object.values(got).map((id) => (id == null ? '個別の設定なし' : keys[id] || 'CRMにないメニュー'))), 既定: def.status === 200 ? keys[def.body.richMenuId] || 'CRMにないメニュー' : 'なし', 取得できず: failed }, null, 2));
-  process.exit(failed ? 1 : 0);
+  console.log(JSON.stringify({ 友だち: ids.length, 表示中のメニュー: tally(Object.values(got).map((id) => (id == null ? '個別の設定なし' : keys[id] || 'CRMにないメニュー'))), 既定: def.status === 200 ? keys[def.body.richMenuId] || 'CRMにないメニュー' : 'なし' }, null, 2));
+  process.exit(0);
 }
 
 let groups, defaultId, missing = {}, unlink = [];
 if (mode === '--apply') {
   const idOfKey = Object.fromEntries([...readFileSync(opt('--ids') || die('--ids を指定してください'), 'utf8').matchAll(/VALUES \('(\w+)', '(richmenu-[0-9a-f]+)'\)/g)].map((m) => [m[1], m[2]]));
-  ({ groups, missing } = bulkGroups(menuUsers(json(opt('--users') || die('--users を指定してください'))) || die('--users のファイルが正しくありません。D1 から書き出し直してください'), idOfKey));
+  const users = menuUsers(json(opt('--users') || die('--users を指定してください'))) || die('--users のファイルが正しくありません。D1 から書き出し直してください');
+  ({ missing } = bulkGroups(users, idOfKey));
   defaultId = idOfKey[DEFAULT_MENU];
   if (!defaultId || Object.keys(missing).length) die(`メニューのIDが足りないため中止しました: ${JSON.stringify(missing)}`);
+  // もう合っている人は、そのままにする（2 回目に流したとき、変わった人だけを直す）
+  const { got } = await currentMenus(Object.keys(users));
+  ({ groups } = bulkGroups(Object.fromEntries(Object.entries(users).filter(([u, key]) => got[u] !== idOfKey[key])), idOfKey));
 } else {
   const o = json(opt('--original') || die('--original を指定してください'));
+  if (!o.users || !('default' in o)) die('--original のファイルが正しくありません');
   ({ groups } = bulkGroups(Object.fromEntries(Object.entries(o.users).filter(([, id]) => id)), new Proxy({}, { get: (_, k) => k })));
-  unlink = Object.keys(o.users).filter((u) => !o.users[u]); // もともと個別の設定がなかった人
+  // もともと個別の設定がなかった人と、朝の控えのあとに友だちになった人
+  unlink = [...new Set([...Object.keys(o.users), ...await followers()])].filter((u) => !o.users[u]);
   defaultId = o.default;
 }
 const total = groups.reduce((n, g) => n + g[1].length, 0);
-console.log(JSON.stringify({ 切り替える人: total, 個別の設定を外す人: unlink.length, リクエスト: groups.length, 既定のメニューも変える: !!defaultId }));
+console.log(JSON.stringify({ 切り替える人: total, 個別の設定を外す人: unlink.length, リクエスト: groups.length, 既定のメニュー: defaultId ? '変える' : '外す' }));
 if (!args.includes('--yes')) die('実行するには --yes を付けてください');
 let bad = 0;
 for (const [richMenuId, userIds] of groups) { const r = await api('POST', 'richmenu/bulk/link', { richMenuId, userIds }); if (r.status !== 202) { bad++; console.error(`一括リンクに失敗 ${r.status}（${userIds.length}人）`); } }
 for (let i = 0; i < unlink.length; i += 500) { const r = await api('POST', 'richmenu/bulk/unlink', { userIds: unlink.slice(i, i + 500) }); if (r.status !== 202) { bad++; console.error(`個別設定の解除に失敗 ${r.status}`); } }
+if (!defaultId) { const r = await api('DELETE', 'user/all/richmenu'); if (![200, 404].includes(r.status)) { bad++; console.error(`既定のメニューを外せませんでした ${r.status}`); } }
 if (defaultId) { const r = await api('POST', `user/all/richmenu/${defaultId}`); if (r.status !== 200) { bad++; console.error(`既定のメニューの変更に失敗 ${r.status}`); } }
 // 一括リンクは受付後に順に反映されるため、少し待って全員分を読み直す
 await new Promise((s) => setTimeout(s, 15000));

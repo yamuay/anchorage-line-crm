@@ -4,13 +4,16 @@
 //  - 各メニューにエイリアス（キー名）を付け、キー→IDのSQLを出力
 // 使い方: LINE_CHANNEL_ACCESS_TOKEN=xxx node scripts/setup-richmenus.mjs > richmenus.sql
 //   テスト用アカウントに作るときは、コピー元（本番）を LINE_SOURCE_ACCESS_TOKEN に入れる
-//   切替当日（本番）: node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> > richmenus.sql
+//   切替当日（本番）: node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> --out richmenus.sql
+//     （PowerShell の「>」は文字コードが変わるので、--out を使う）
 //         npx wrangler d1 execute anchorage-line-crm --remote --file=richmenus.sql
+import { writeFileSync } from 'node:fs';
 import { RICH_MENUS, DEFAULT_MENU } from '../src/config/richmenus.js';
 import { candidates } from './lib/menus.mjs';
 import { productionToken } from './lib/token.mjs';
 
 const tf = process.argv.indexOf('--production');
+if (process.argv.includes('--out') && !process.argv[process.argv.indexOf('--out') + 1]) { console.error('--out のファイル名を指定してください'); process.exit(1); }
 const TOKEN = tf > 0 ? await productionToken(process.argv[tf + 1]) : process.env.LINE_CHANNEL_ACCESS_TOKEN;
 if (!TOKEN) { console.error('LINE_CHANNEL_ACCESS_TOKEN を設定してください'); process.exit(1); }
 const H = { Authorization: `Bearer ${TOKEN}` };
@@ -71,5 +74,6 @@ for (const [key, def] of Object.entries(RICH_MENUS)) {
   if (key === DEFAULT_MENU) defaultId = created.richMenuId;
   console.error(`○ ${key}: ${src.richMenuId} → ${created.richMenuId}`);
 }
-console.log(sql.join('\n'));
+const of = process.argv.indexOf('--out');
+if (of > 0) { writeFileSync(process.argv[of + 1], `${sql.join('\n')}\n`); console.error(`${sql.length} 件を ${process.argv[of + 1]} に書きました`); } else console.log(sql.join('\n'));
 if (defaultId) console.error(`\n切替日に既定メニューを変えるとき: node scripts/set-default-menu.mjs ${defaultId}`);

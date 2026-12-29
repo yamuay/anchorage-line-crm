@@ -140,12 +140,12 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   assert.deepEqual(one1.late.map((x) => x.id), ['c1']); const h0 = one1.held[0];
   assert.throws(() => run(f['2-users.sql'])); assert.throws(() => run(f['3-held.sql'])); assert.deepEqual(await rows('SELECT user_id FROM users'), []); // 印が無ければ入らない
   run(f['stop.sql']); for (let i = 0; i < 2; i++) for (const k of ['1-clear-test.sql', '2-users.sql', '3-held.sql']) run(f[k]);
-  assert.deepEqual({ ...(await one(f['check.sql'])) }, { 停止中: 1, この回の印: 1, 保留の予定: 6, 入った: 6, ブロック中か未登録: 0, CRMが先に動かした人の分: 0, 理由の分からないもの: 0, 前からの続き: 0 });
+  assert.deepEqual({ ...(await one(f['check.sql'])) }, { 停止中: 1, この回の印: 1, 保留の予定: 6, 入った: 6, ブロック中か未登録: 0, CRMが先に動かした人の分: 0, 理由の分からないもの: 0, 位置がちがうもの: 0, 前からの続き: 0 });
   // CRM が 4 の店舗を先に変え、5 は Webhook を変えたあとに友だち追加してあいさつが進行中
   run(`UPDATE users SET store='hakata', updated_at=${now + 5} WHERE user_id='${U[3]}'`); run(`INSERT INTO users (user_id,blocked,updated_at) VALUES ('${U[4]}',0,${now + 6})`);
   run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U[4]}','26',1,1,'active',${now + 6})`);
   // 2 回目: 6 は結び付かなくなり、7 はブロック、8 は続きが無くなった
-  const two = build([person(1, tag('大橋')), person(2, tag('博多', 'メンバー')), person(3, tag('荒江')), person(4, tag('大橋')), person(5, tag('長浜')), person(7, tag('大橋'), { is_follow: false }), person(8, tag('大橋'), { room: [] })], { now: now + 3600e3, first: { now: one1.run, held: one1.held.map((h) => (h.user_id === U[0] ? { ...h, step: h.step - 1 } : h)), state: one1.state } }), g = two.files;
+  const [two, two2] = [now + 3600e3, now + 7200e3].map((at) => build([person(1, tag('大橋')), person(2, tag('博多', 'メンバー')), person(3, tag('荒江')), person(4, tag('大橋')), person(5, tag('長浜')), person(7, tag('大橋'), { is_follow: false }), person(8, tag('大橋'), { room: [] })], { now: at, first: { now: one1.run, held: one1.held.map((h) => (h.user_id === U[0] ? { ...h, step: h.step - 1 } : h)), state: one1.state } })), g = two.files;
   assert.ok(!g['1-clear-test.sql'] && !g['2-users.sql'] && !g['3-held.sql']); assert.deepEqual(two.gone, [U[5]]);
   run(`UPDATE enrollments SET step=step-1, next_at=1 WHERE user_id='${U[0]}'`); // 1 回目の位置が古かったとき
   for (let i = 0; i < 2; i++) run(g['last-users.sql']);
@@ -155,7 +155,10 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   assert.deepEqual(await rows("SELECT user_id,step,next_at FROM enrollments WHERE status='held' ORDER BY user_id"), [0, 1, 2, 3].map((i) => `${U[i]},${h0.step},${h0.next_at}`));
   assert.deepEqual((await e.DB.prepare(g['check-last.sql']).all()).results.map((r) => [r.user_id, r.理由, !!r.今の保留, !!r.CRMで進行中, !!r.プロラインの続き]).sort(), [[U[3], 'CRMが先に動かした', true, false, true], [U[4], 'CRMが先に動かした', false, true, true], [U[5], '2回目の書き出しにいない', false, false, false]]);
   const start = async (o) => { const r = await one(g['check-start.sql']); for (const [k, v] of Object.entries(o)) assert.equal(r[k], v, k); };
-  await start({ 停止中: 1, この回の印: 1, 保留の予定: 5, 入った: 4, ブロック中か未登録: 0, CRMが先に動かした人の分: 1, 理由の分からないもの: 0, 残った保留: 4 });
+  await start({ 停止中: 1, この回の印: 1, 保留の予定: 5, 入った: 4, ブロック中か未登録: 0, CRMが先に動かした人の分: 1, 理由の分からないもの: 0, 位置がちがうもの: 0, 残った保留: 4 });
+  run(`UPDATE enrollments SET step=step+1 WHERE user_id='${U[1]}'`); await start({ 位置がちがうもの: 1 }); run(g['last-users.sql']); await start({ 位置がちがうもの: 0 });
+  // 作り直した別の「最後の差分」と、始めたあとに流したものは、エラーで止まる
+  assert.throws(() => run(two2['last-users.sql'])); run(g['4-start.sql']); assert.throws(() => run(g['last-users.sql'])); run(`UPDATE enrollments SET status='held' WHERE status='active' AND created_at=${now}`);
   // 1 人を手で止めて始める。手で止めたものは、もう一度流しても戻らない
   run(`UPDATE enrollments SET status='cancelled' WHERE user_id='${U[0]}'`); run(g['last-users.sql']); run(g['4-start.sql']); await start({ 残った保留: 0, 始まる: 3, 手で止めた: 1, CRMで始まったもの: 1, 理由の分からないもの: 0 });
   run(`DELETE FROM enrollments WHERE user_id='${U[1]}'`); await start({ 理由の分からないもの: 1 }); // 行が消えていれば分かる

@@ -1,5 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { RICH_MENUS } from '../src/config/richmenus.js';
 import { fakeD1 } from './fakedb.js';
 import { Engine, SCENARIOS } from '../src/engine.js';
 import { convertAll } from '../scripts/lib/proline.mjs';
@@ -75,4 +81,22 @@ test('メニュー: 表示中のメニューを見分け、500人ずつに分け
 test('メニューの一括切り替え: D1 から書き出した今のメニューを使い、形が違うファイルは断る', () => {
   assert.deepEqual(menuUsers([{ results: [{ user_id: 'U1', rich_menu: 'a' }] }]), { U1: 'a' });
   for (const x of [{ U1: 'a' }, [], [{ results: [] }], [{ results: [{ user_id: 'U1', rich_menu: null }] }]]) assert.equal(menuUsers(x), null);
+});
+
+test('メニューの切り替えと切り戻し: 違う人だけを切り替え、戻すときは朝の控えにいない人と「既定なし」も元どおりにする', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'menus-')), w = (f, x) => { writeFileSync(join(dir, f), typeof x === 'string' ? x : JSON.stringify(x)); return join(dir, f); };
+  // LINE への通信は偽物。a は合っている、b は違う、c は朝の控えのあとの友だち
+  const mock = w('mock.mjs', `import { appendFileSync } from 'node:fs'; globalThis.setTimeout = (f) => queueMicrotask(f);
+    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1' };
+    globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('https://api.line.me/v2/bot/', ''), m = o.method || 'GET'; if (m !== 'GET') appendFileSync(${JSON.stringify(join(dir, 'log'))}, m + ' ' + p + ' ' + (o.body || '') + '\\n');
+      const j = (b, status = 200) => Response.json(b, { status }); if (p === 'info') return j({ basicId: '@bqy7929t', premiumId: '@anchoragekick' });
+      if (p.startsWith('followers')) return j({ userIds: ['a', 'b', 'c'] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
+      if (p.startsWith('richmenu/bulk')) return j({}, 202); if (/^user\\/\\w\\/richmenu/.test(p)) return j({ richMenuId: now[p[5]] }); return j({}); };`);
+  const token = w('t.json', { LINE_SOURCE_ACCESS_TOKEN: 'x' }), keys = Object.keys(RICH_MENUS);
+  const go = (...a) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', a[0], token, ...a.slice(1), '--yes'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return readFileSync(join(dir, 'log'), 'utf8').trim().split('\n'); };
+  try {
+    const ids = w('ids.sql', keys.map((k, i) => `INSERT INTO richmenus (key, rich_menu_id) VALUES ('${k}', 'richmenu-${i + 1}');`).join('\n'));
+    assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
+    assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
