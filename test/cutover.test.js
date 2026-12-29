@@ -243,6 +243,10 @@ test('切り戻しの今の位置: 朝のままの人は出さず、送った人
   // CRM での答えで止まるものは「外す」。4 番だけがプロラインに残り、CRM で「登録済み」（26 番）と答えた人
   { const d = { contacts: [data.contacts[0]], rooms: { a: [sent('4', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }); assert.ok(x.held.some((y) => y.scenario === '4'));
     assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === U(1) && /^(4|44)番/.test(y.プロラインですること)).map((y) => [y.理由, y.プロラインですること.split('番')[0]]), [['外す', '4'], ['プロラインにだけ残る', '44']]); }
+  // 朝に入れた古い保留は「CRM で始まったもの」に数えない: 朝は 33 番、最後の書き出しでは 21 番に進んでいた人
+  { const d = { contacts: [data.contacts[1]], rooms: { b: [sent('21', 0, '2027-01-06T08:55')] } }, x = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1000 }), u = x.held[0].user_id; assert.deepEqual(x.held.map((y) => y.scenario), ['21']);
+    run(`DELETE FROM enrollments WHERE user_id='${u}'`); run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${u}','33',1,${t},'held',${STOP + 1000})`); await e.upsertUser(u, { store: 'ohashi' });
+    assert.deepEqual((await DB.prepare(x.files['state.sql']).all()).results.filter((y) => y.user_id === u).map((y) => [y.理由, y.プロラインですること.split('番')[0]]), [['プロラインにだけ残る', '21'], ['そのまま', '33']]); }
   // 今のシナリオを止めてあるときも、次を自動では始めない
   { const x = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000, scenarios: [{ id: '30', enabled: 0, rev: 1, data: null }] }); assert.match((await DB.prepare(x.files['state.sql']).all()).results.find((y) => y.user_id === U(9) && y.理由 === '外して続きから').プロラインですること, /止めているので/); }
   // 止めてある次のシナリオは、自動では始めない。通を足した番号は、プロラインの番号も並べる
