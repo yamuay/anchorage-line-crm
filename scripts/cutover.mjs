@@ -36,6 +36,8 @@ const scenarios = json(opt('--scenarios'))[0]?.results;
 if (!Array.isArray(scenarios)) die('--scenarios のファイルが正しくありません。書き出し直してください');
 const since = opt('--since'), first = since ? json(join(since, 'first.json')) : null;
 if (since && (!first.state || first.until !== until)) die('--since には、同じ --until で当日の最初に作ったフォルダを指定してください');
+// 朝の書き出しをまちがえてもう一度使うと、そのあとに増えた人が漏れる
+if (since && !(Date.parse(data.exported_at) > Date.parse(first.exported_at))) die('--since の書き出しが、1 回目より新しくありません。もう一度書き出したファイルを指定してください');
 const newest = Object.values(data.rooms).flat().reduce((a, m) => Math.max(a, timeOf(m) || 0), 0);
 const r = convertAll(data, { idMap: match.idMap, extra: match.extra });
 const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now(), first });
@@ -56,6 +58,6 @@ if (out) {
   mkdirSync(out, { recursive: true });
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
   writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
-  if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, now: c.run, held: c.held, state: c.state }));
+  if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, now: c.run, exported_at: data.exported_at, held: c.held, state: c.state }));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
 }

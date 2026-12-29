@@ -15,7 +15,7 @@
 | 3 | 本番のアクセストークンの一時ファイル `%USERPROFILE%\line-richmenu.json`（中身は `{ "LINE_SOURCE_ACCESS_TOKEN": "…" }`）。**再発行はしない** | Ryota |
 | 4 | 予行をしてよいという言葉 | Ryota |
 
-PC の作業フォルダは、`main` の最新と同じ版にしてから始めます（`git status` と `git log -1` で確かめる）。
+PC の作業フォルダは、`main` の最新と同じ版にしてから始めます。先に `git fetch origin` をしてから、`git rev-parse HEAD` と `git rev-parse origin/main` が同じで、`git status --short` に何も出ないことを確かめます。`fetch` が失敗したら進みません。PowerShell での書き方は `docs/cutover-guide.md` の「Claude用：当日のコマンド」の先頭にあります。
 
 ## 2. プロラインから書き出す
 
@@ -25,7 +25,7 @@ PC の作業フォルダは、`main` の最新と同じ版にしてから始め�
 2. `await exportProline.probe()` … 1 人分だけ読み、項目の名前を出す。`profile_url`・`is_follow`・`message_template_id`・`reply_to`・`created_at` があることを確かめる。「総数とページ数」が出るかも控える（**履歴の総数が出ないときは、3 でできる `compare.json` の人をプロラインの画面と比べる**）
 3. `await exportProline.run()` … 全員分を読む。途中で止まったら同じものをもう一度実行すると、続きから進む。**終わるまで、このタブを閉じたり更新したりしない**（読んだものは画面のメモリにだけある）。総件数やページ番号が合わない部屋は「失敗」に数え、最後に友だちの一覧を読み直して、増えた人の分も読む
 4. 「問題」が空なら `exportProline.save()`。問題があると保存を止めるので、内容を Claude に伝える（`force` は使わない）
-5. ダウンロードした `proline-export-日付.json` を、リポジトリのフォルダの直下に移す（`.gitignore` で除外済み）
+5. ダウンロードした `proline-export-日付-時刻.json` を、リポジトリのフォルダの直下に移す（`.gitignore` で除外済み）
 6. **かかった分数を書く：＿＿＿ 分**（当日の手順 2 の見込みに使う）
 
 新しい書き出しは、リッチ画像とカードの中身を最初から正しい形で残すので、12/19 に使った補足のファイル（`--objects`）は要らない見込みです。`import-proline.mjs` の件数の「中身が書き出されていないリッチ画像とカード」が 0 に近いことで確かめます。
@@ -47,6 +47,15 @@ node scripts/cutover.mjs <書き出し> --until "<止めた時刻>" --match impo
 
 # 増えた履歴だけのファイル（書き込みなし。--upload はしない）
 node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehearsal --prefix rehearsal --after import-data/chunks --match import-data/followers-rehearsal/match.json
+
+# 2 回目（最後の差分）の練習：ブラウザで run({ fresh: true }) → save() のあと。書き込みなし
+node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
+node scripts/cutover.mjs <2回目の書き出し> --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+
+# 確認の SQL が、この PC から動くか（本番 D1 の読み取り。許可のあと。まだ何も入れていないので「この回の印 0」が正しい）
+node scripts/d1-check.mjs import-data/cutover-rehearsal/check.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-last.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/tried.sql
 ```
 
 **予行で作った `cutover-rehearsal/` の SQL は、当日に使いません。** 当日の最新の書き出しから作り直します。
@@ -87,7 +96,7 @@ LINE 公式の友だち数（2,815）とは合いません。プロラインに�
 - 「足止め」のうち、次の送信予定を過ぎて 30 分以上たっている人は、止まっていると見なして再開しません
 - 「IDがなく再開できない人」が 0 でないときは、人数を Ryota に伝えます
 - 「停止後に動きがあった人」は、予行ではプロラインを止めていないので 0 に近い数です。当日は、この人たちを 1 人ずつ確かめてから配信を始めます（`docs/cutover-guide.md` の手順7）
-- 予行でも、書き出しを2回して `--since` を試します。`最初の回のあとに増えた人と変わった人`・`今回の書き出しにいない人` の数が、当日に1人ずつ決める人数の目安になります。**多ければ、当日の時間の見込みを Ryota と決め直します**
+- 予行でも、書き出しを2回して `--since` を試します。`最初の回のあとに増えた人と変わった人`・`今回の書き出しにいない人` の数が、当日に1人ずつ決める人数の目安になります。`履歴が1件も無い人` の数も見ます。**多ければ、当日の時間の見込みを Ryota と決め直します**（予行の書き出しにもいた人は、前からの友だちなので確かめなくてよい）
 - 差が、上の理由で説明できないときは、**当日に進まず原因を調べます**
 
 ### 抜き取りの確認（10 人以上）

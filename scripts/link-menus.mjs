@@ -7,7 +7,7 @@
 //        node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 //   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original <Webhook を変える直前に読んだ original.json> [--yes]
 //   --yes がなければ件数だけを出して止まる
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_MENU } from '../src/config/richmenus.js';
 import { bulkGroups, keyById, menuUsers } from './lib/menus.mjs';
@@ -52,6 +52,8 @@ const followers = async () => {
 
 if (mode === '--read') {
   const out = opt('--out'); if (!out) die('--out を指定してください');
+  // 切り戻しの控えを、あとから読んだもので上書きしない
+  if (existsSync(join(out, 'original.json'))) die(`${out} には、もう控えがあります。別のフォルダを指定してください`);
   const ids = await followers();
   const list = await api('GET', 'richmenu/list'); if (list.status !== 200) die(`メニューの一覧を取得できませんでした（${list.status}）`);
   const def = await api('GET', 'user/all/richmenu');

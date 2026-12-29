@@ -142,7 +142,7 @@
 4. シナリオの続きは「保留」で入れる（まだ送信されません）。`check.sql` で、「停止中 1、この回の印 1、理由の分からないもの 0、位置がちがうもの 0、前からの続き 0」を確かめる
 5. 人数と件数をプロラインと照合し、結果を報告する。配信途中の人数は、プロラインの各シナリオの「進行中」「足止め」の人数と比べる（表は `docs/cutover-rehearsal.md` の4）。増えた履歴は5分に1ファイルずつ入るので、終わったら `check-import.mjs` で全部入ったことを確かめる
 
-本番LINEの読み取りとメニューの切り替えには、アクセストークンが必要です。手順1の後に、前回と同じ形の一時ファイル `%USERPROFILE%\line-richmenu.json` を作ってください。切り替えが終わったら削除します。
+本番LINEの読み取りとメニューの切り替えには、アクセストークンが必要です。手順1の後に、前回と同じ形の一時ファイル `%USERPROFILE%\line-richmenu.json` を作ってください。**元に戻さないと決めたら**削除します（メニューを戻すときにも使うため）。
 
 ### 手順3 本番LINEの情報をCRMに登録する（あなた、約10分）
 1. [LINE Developers](https://developers.line.biz/console/) で、本番アカウントの Messaging API チャネルを開く
@@ -294,6 +294,9 @@ CRMとプロラインの両方で動きがあったあとなので、1人ずつ�
 
 ## Claude用：当日のコマンド
 PowerShell の「>」でファイルを作らない（文字コードが変わり、読めなくなる）。D1 の書き出しは `d1-check.mjs --save` を使う。
+- `<トークンの一時ファイル>` は `"$env:USERPROFILE\line-richmenu.json"` と書く（PowerShell は `%USERPROFILE%` を読みかえない）
+- ファイル名は引用符で囲む（`(1)` などが付くと、囲まないとエラーになる）
+- 書き出しのファイル名には時刻が入る。朝のものと最後のものを取り違えない（`--since` は、1 回目より新しい書き出しでなければ止まる）
 
 ```
 # 1. 先に、管理画面で「配信をすべて止める」を押しておく（手順2の0。最後まで停止中のまま）
@@ -345,6 +348,8 @@ node scripts/import-proline.mjs <最後の書き出し> --chunks import-data/chu
 #    前日にも入れたときは --after import-data/chunks-0105 も、3 で補足を使ったときは --objects <最後の補足> も付ける（付け忘れると check-import.mjs が「完了」にならない）
 #    ★ ここで止まる：compare.json の人を、Ryota がプロラインの画面と比べる。合っていたら、3 と同じように copy-chat-media.mjs（chunks-0106b の media.json）→ --upload → check-import.mjs で「完了」
 node scripts/cutover.mjs <最後の書き出し> --until "2027-01-06 09:00" --match import-data/followers-last/match.json --scenarios import-data/scenarios.json --menus import-data/menus-last/menus.json --since import-data/cutover --out import-data/cutover-last
+#    ★ Webhook を変えたあとは、SQL のファイルを流す数秒の間、CRM の D1 が応えないことがある。その間に届いたメッセージや友だち追加は、LINE から送り直されない
+#      別の画面で npx wrangler tail を動かしておき、流す前と終わった時刻を控える。エラーが出ていたら、その時刻に届いたものを LINE公式アカウントの画面で確かめ、手で返信・シナリオの開始をする（4-start.sql のときも同じ）
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/last-users.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-last.sql
 #    last-users.sql を流したら、書き出しも cutover-last も作り直さない（別に作った last-users.sql はエラーで止まる）。違う人が見つかったら、その人だけを直す
@@ -353,13 +358,14 @@ node scripts/d1-check.mjs import-data/cutover-last/check-last.sql
 node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/users-menu.json --ids import-data/richmenus.sql --yes
 #    ↑ の2行（書き出しと切り替え）を、続けてもう一度流す。書き出してから終わるまでの間にメニューが変わった人だけが直る
+#    「未反映」に数人が残ったら、ブロックしている人かを確かめる（ブロックした人には付けられない）。ブロックした人だけなら進んでよい
 #    → 17:30 までに終わったか、始めてよいかを決める
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/4-start.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-start.sql
 #    4-start.sql は、last-users.sql が終わっていないとエラーで止まる。朝のフォルダには作らない
 #    → 管理画面で「配信を再開する」
 
-# 元に戻すとき：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に node scripts/d1-check.mjs import-data/cutover-last/tried.sql で送った分の一覧（まだ最後の差分を作っていなければ import-data/cutover の tried.sql）
+# 元に戻すとき（トークンの一時ファイルを消していたら、同じ中身で先に作り直す。再発行はしない）：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に node scripts/d1-check.mjs import-data/cutover-last/tried.sql で送った分の一覧（まだ最後の差分を作っていなければ import-data/cutover の tried.sql）
 node scripts/link-menus.mjs --rollback <トークンの一時ファイル> --original import-data/menus-before-webhook/original.json --yes
 #    「未反映」に数人が残ったら、控えのあとにブロックした人かを確かめる（ブロックした人には付けられない）。そうでなければ、もう一度流す
 ```
