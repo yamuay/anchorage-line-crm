@@ -20,3 +20,6 @@ export function bulkGroups(menuOfUser, idOfKey, size = 500) {
   }
   return { groups: [...by].flatMap(([id, users]) => Array.from({ length: Math.ceil(users.length / size) }, (_, i) => [id, users.slice(i * size, (i + 1) * size)])), missing };
 }
+
+// wrangler の --json の結果（[{ results: [{ user_id, rich_menu }] }]）を { 人: メニュー } にする。形が違えば null
+export const menuUsers = (d) => (Array.isArray(d?.[0]?.results) && d[0].results.length && d[0].results.every((r) => r.user_id && r.rich_menu) ? Object.fromEntries(d[0].results.map((r) => [r.user_id, r.rich_menu])) : null);

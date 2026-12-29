@@ -15,7 +15,7 @@ Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用
 | 1 | トーク履歴のインポートが完了している | `docs/cutover-guide.md`「履歴の取り込みの完了の判定」（456 / 456、227,798 件、失敗 0） | NOT RUN |
 | 2 | 切替のドライラン、または当日の手順 2 で、友だち・タグ・held の登録（配信途中の人）を抜き取りで照合した（10 件以上） | `docs/cutover-rehearsal.md` の 4 | NOT RUN |
 | 3 | 画像・動画の「プロラインからコピー」が完了している | 管理画面「画像・動画」。トーク内の画像は、取得できないものを除いてすべて | NOT RUN |
-| 4 | Webhook を切り替え、本番アカウントで検証の 1 通が届いた | `docs/cutover-guide.md` の 2 の手順 4 | NOT RUN |
+| 4 | Webhook を切り替え、本番アカウントで検証の 1 通が届いた | `docs/cutover-guide.md` の 2 の手順 5・6 | NOT RUN |
 | 5 | Ryota が `docs/webhook-failover.md` を読み、15 分で戻せる | Ryota が判断する | NOT RUN |
 | 6 | 店舗の入会 QR が `https://step.anchorage.asia/j/{店舗}` になっている（掲示の差し替えは Ryota） | `docs/legacy-line-urls.md` | NOT RUN |
 

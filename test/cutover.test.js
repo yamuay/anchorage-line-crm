@@ -5,7 +5,7 @@ import { Engine, SCENARIOS } from '../src/engine.js';
 import { convertAll } from '../scripts/lib/proline.mjs';
 import { resumePoints, TEMPLATES } from '../scripts/lib/resume.mjs';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
-import { bulkGroups, keyById } from '../scripts/lib/menus.mjs';
+import { bulkGroups, keyById, menuUsers } from '../scripts/lib/menus.mjs';
 import { inbox } from '../src/messages.js';
 
 const jst = (s) => Date.parse(`${s}:00+09:00`), STOP = jst('2027-01-06T09:00');
@@ -70,4 +70,9 @@ test('メニュー: 表示中のメニューを見分け、500人ずつに分け
   assert.deepEqual(keyById([m('r1', '▲アンカレッジメニュー▲', '#入会特典クーポン'), m('r2', '▲アンカレッジメニュー▲', '#無料体験クーポン'), m('r3', '▲アンカレッジ大橋メニュー▲', ''), m('r4', '▲アンカレッジ大橋メニュー▲', '', 'crm-store_ohashi')]), { r1: 'prospect_join', r2: 'prospect_trial', r3: 'store_ohashi' });
   const users = Object.fromEntries(Array.from({ length: 1201 }, (_, i) => [`U${i}`, i < 1200 ? 'a' : 'b']));
   const r = bulkGroups(users, { a: 'ra' }); assert.deepEqual(r.groups.map((g) => g[1].length), [500, 500, 200]); assert.deepEqual(r.missing, { b: 1 });
+});
+
+test('メニューの一括切り替え: D1 から書き出した今のメニューを使い、形が違うファイルは断る', () => {
+  assert.deepEqual(menuUsers([{ results: [{ user_id: 'U1', rich_menu: 'a' }] }]), { U1: 'a' });
+  for (const x of [{ U1: 'a' }, [], [{ results: [] }], [{ results: [{ user_id: 'U1', rich_menu: null }] }]]) assert.equal(menuUsers(x), null);
 });
