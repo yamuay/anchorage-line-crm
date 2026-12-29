@@ -91,7 +91,7 @@
     // 総件数が分からない部屋の件数が、同じ大きな数でそろっているのは、1 回に返す上限で切れている疑い
     const sizes = Object.keys(state.rooms).filter((id) => state.unsure[id]).map((id) => state.rooms[id].length), top = sizes.reduce((a, b) => Math.max(a, b), 0);
     // 画面で全部あると確かめたときだけ、save({ sameCount: その件数 }) で通す
-    if (top >= 20 && top !== sameCount && sizes.filter((n) => n === top).length >= 3) ng.push(`いちばん多い ${top} 件ちょうどの部屋が ${sizes.filter((n) => n === top).length} つある（途中で切れている疑い）`);
+    if (top >= 20 && top !== sameCount && sizes.filter((n) => n === top).length >= 3) ng.push(`いちばん多い ${top} 件ちょうどの部屋が ${sizes.filter((n) => n === top).length} つある（途中で切れている疑い。exportProline.same() で、画面と比べる人を出す）`);
     if (!contacts.length) ng.push('友だちが 0 人');
     if (new Set(contacts.map((c) => c.id)).size !== contacts.length) ng.push('同じ友だちが 2 回入っている');
     if (contacts.some((c) => c.id == null || typeof c.is_follow === 'undefined')) ng.push('友だちの id か is_follow が無い');
@@ -149,6 +149,12 @@
       console.log(JSON.stringify(r, null, 1)); return r;
     },
     check,
+    // 同じ件数でそろった部屋のうち 3 人を、この画面にだけ出す（名前が入るので、写したり送ったりしない）。見るのは Ryota
+    same() {
+      const l = Object.keys(state.rooms).filter((id) => state.unsure[id]), top = l.reduce((a, id) => Math.max(a, state.rooms[id].length), 0);
+      const pick = l.filter((id) => state.rooms[id].length === top).slice(0, 3).map((id) => { const d = state.rooms[id].map((m) => m.created_at || m.sended_at || '').filter(Boolean).sort(); return { 名前: (state.contacts || []).find((c) => String(c.id) === id)?.displayName, 件数: top, 最初: d[0], 最後: d.at(-1) }; });
+      console.table(pick); return `${pick.length} 人を表に出しました`;
+    },
     // 大きいので、1 部屋ずつの部品をつないで書き出す
     parts() {
       const rooms = Object.entries(state.rooms);

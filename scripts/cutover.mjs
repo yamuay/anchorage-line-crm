@@ -16,9 +16,9 @@
 //   stop.sql          元に戻すとき用。管理画面の「配信をすべて止める」と同じ（シナリオ・一斉配信・ルールの自動メッセージを止める）
 //   late.json         プロラインを止めたあとに動きがあった人（名前とIDが入る。画面には人数だけ）。配信を始める前に1人ずつ確かめる
 //   当日の 2 回目（最後の差分）は、--since <最初に作ったフォルダ> を付ける。できるもの:
-//     last-users.sql  1 回目のあとに増えた人・変わった人と、その保留だけを足す
-//     check-last.sql  CRM が先に動かしたので書きかえなかった人（読むだけ）。1人ずつ確かめる
-//     4-start.sql・check-start.sql・tried.sql  2 回目で足した分も入ったもの。このあとは 2 回目のフォルダのものを使う
+//     last-users.sql  1 回目のあとに増えた人・変わった人を直し、保留を 2 回目の内容で入れ直す（CRM が先に動かした人は変えない）
+//     check-last.sql  1人ずつ決める人（読むだけ）。CRM が先に動かした人と、2 回目の書き出しにいない人
+//     4-start.sql・check-start.sql・tried.sql  2 回目の内容に合わせたもの。このあとは 2 回目のフォルダのものを使う
 //   このスクリプトは、最初の切替だけに使う。一度戻してから、もう一度切り替えるときには使わない（docs/cutover-guide.md の5）
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -45,7 +45,7 @@ console.log(JSON.stringify({
   友だち: { 合計: c.users.length, 送信可能: c.users.filter((u) => !u.blocked).length, ブロック中: c.users.filter((u) => u.blocked).length, メンバー: c.users.filter((u) => u.member).length },
   タグ: r.tags.length, メニュー: count(c.users.filter((u) => !u.blocked), (u) => u.rich_menu || '未決定'),
   再開する人: new Set(c.held.map((h) => h.user_id)).size, 再開するシナリオ: count(c.held, (h) => h.scenario),
-  ...(first ? { 最初の回のあとに増えた人と変わった人: c.more.length, 足した保留: c.added.length } : {}),
+  ...(first ? { 最初の回のあとに増えた人と変わった人: c.more.length, 今回の書き出しにいない人: c.gone.length } : {}),
   停止後に動きがあった人: c.late.length, うち新しい友だち: c.late.filter((x) => x.新しい友だち).length,
   IDがなく再開できない人: c.noId, 店舗が未決定のメンバー: c.users.filter((u) => u.member && !u.blocked && !u.store).length,
 }, null, 2));
@@ -57,7 +57,5 @@ if (out) {
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
   writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
   if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, now: c.run, held: c.held, state: c.state }));
-  // link-menus.mjs --apply に渡す（送信できる人だけ）
-  writeFileSync(join(out, 'users-menu.json'), JSON.stringify(Object.fromEntries(c.users.filter((u) => !u.blocked && u.rich_menu).map((u) => [u.user_id, u.rich_menu]))));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
 }

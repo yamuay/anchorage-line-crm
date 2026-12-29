@@ -36,6 +36,7 @@ if (args.includes('--upload')) {
   const dir = opt('--upload'), bucket = opt('--bucket'), db = opt('--db');
   if (!dir || !bucket || !db || bucket.startsWith('--') || db.startsWith('--')) die('--upload <フォルダ> と --bucket <R2の名前> と --db <D1の名前> を指定してください');
   const list = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  if (!list.length) { console.log('増えた履歴はありません。アップロードも登録もしていません'); process.exit(0); }
   if (!args.includes('--yes')) die(`${bucket} に ${list.length} ファイルを置きます。実行するには --yes を付けてください`);
   const wr = (a) => new Promise((ok, ng) => execFile(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...a], (e) => (e ? ng(new Error(`wrangler ${a[0]} ${a[1]} に失敗しました`)) : ok())));
   const state = join(dir, 'uploaded.json'), sent = new Set(existsSync(state) ? JSON.parse(readFileSync(state, 'utf8')) : []);

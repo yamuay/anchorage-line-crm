@@ -2,13 +2,15 @@
 // 使い方（<token> は { "LINE_SOURCE_ACCESS_TOKEN": "…" } の一時ファイル）:
 //   1. 読み取り（GETだけ）: node scripts/link-menus.mjs --read <token> --out import-data/menus
 //        できるもの: menus.json（人 → CRMのキー。cutover.mjs の --menus に渡す）、original.json（元に戻すときに使う）
-//   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users import-data/cutover/users-menu.json --ids <richmenus.sql> [--yes]
+//   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users <users-menu.json> --ids <richmenus.sql> [--yes]
+//        users-menu.json は、切り替えの直前に CRM の D1 から書き出す（CRM がもう変えた人を、古いメニューに戻さないため）:
+//        npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL" > import-data/users-menu.json
 //   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original import-data/menus/original.json [--yes]
 //   --yes がなければ件数だけを出して止まる
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_MENU } from '../src/config/richmenus.js';
-import { bulkGroups, keyById } from './lib/menus.mjs';
+import { bulkGroups, keyById, menuUsers } from './lib/menus.mjs';
 import { productionToken } from './lib/token.mjs';
 
 const args = process.argv.slice(2), mode = args[0];
@@ -60,7 +62,7 @@ if (mode === '--read') {
 let groups, defaultId, missing = {}, unlink = [];
 if (mode === '--apply') {
   const idOfKey = Object.fromEntries([...readFileSync(opt('--ids') || die('--ids を指定してください'), 'utf8').matchAll(/VALUES \('(\w+)', '(richmenu-[0-9a-f]+)'\)/g)].map((m) => [m[1], m[2]]));
-  ({ groups, missing } = bulkGroups(json(opt('--users') || die('--users を指定してください')), idOfKey));
+  ({ groups, missing } = bulkGroups(menuUsers(json(opt('--users') || die('--users を指定してください'))) || die('--users のファイルが正しくありません。D1 から書き出し直してください'), idOfKey));
   defaultId = idOfKey[DEFAULT_MENU];
   if (!defaultId || Object.keys(missing).length) die(`メニューのIDが足りないため中止しました: ${JSON.stringify(missing)}`);
 } else {
