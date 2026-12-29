@@ -13,6 +13,7 @@ import { resumePoints, TEMPLATES } from '../scripts/lib/resume.mjs';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
 import { bulkGroups, keyById, menuUsers } from '../scripts/lib/menus.mjs';
 import { inbox } from '../src/messages.js';
+import { waiting } from '../src/extras.js';
 
 const jst = (s) => Date.parse(`${s}:00+09:00`), STOP = jst('2027-01-06T09:00');
 const sent = (s, i, at) => ({ id: at, message_type: 'text', message_template_id: TEMPLATES[s][i], created_at: at });
@@ -177,4 +178,25 @@ test('再開位置: まだ始まっていない人は、画面で先頭に足し
   const d = { contacts: [data.contacts[0]], rooms: { a: [sent('4', 0, '2027-01-06T08:55')] } }, sc = SCENARIOS['44'], steps = [{ after: { d: 1, at: '18:00' }, messages: [{ type: 'text', text: '足した通' }] }, ...sc.steps.map((s, base) => ({ ...s, base }))];
   const c = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1, scenarios: [{ id: '44', enabled: 1, rev: 1, data: JSON.stringify({ name: sc.name, start: sc.start, steps }) }] });
   assert.equal(c.held.find((h) => h.scenario === '44').step, 0);
+});
+
+test('切替のあと: プロラインの古いボタンには「使えない」と返し、未返信と通知に出す。切り戻しの一覧にも出る', async () => {
+  const DB = fakeD1(), said = [], pushed = [], line = { calls: 0, reply: async (_, m) => said.push(m[0].text), push: async (to) => pushed.push(to), linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) };
+  let now = STOP; const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now), ev = (type, o) => e.handleEvent({ type, source: { userId: U(1) }, replyToken: 'r', timestamp: now, ...o });
+  await e.upsertUser(U(9), { notify: 1 }); await e.upsertUser(U(2), {}); await ev('message', { message: { id: '1', type: 'text', text: '前' } }); pushed.length = 0;
+  const c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 }); now = STOP + 60 * 60e3; said.length = 0;
+  await e.handleEvent({ type: 'follow', source: { userId: U(5) }, replyToken: 'r' });
+  await ev('postback', { webhookEventId: 'w1', postback: { data: 'action=x&id=1', displayText: '大橋' } });
+  await ev('postback', { webhookEventId: 'w2', postback: { data: 'richmenu', params: { newRichMenuAliasId: 'a', status: 'SUCCESS' } } }); // CRM のタブは会話ではない
+  assert.equal(said.length, 1); assert.match(said[0], /使えなくなりました/); assert.deepEqual(pushed, [U(9)]);
+  assert.deepEqual((await waiting(DB, now)).map((x) => [x.user_id, x.body]), [[U(1), '［前のボタン］大橋']]);
+  const rows = (await DB.prepare(c.files['moved.sql']).all()).results.map((x) => [x.user_id, x.理由, x.内容]);
+  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］大橋'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1']]);
+});
+
+test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'match-')), w = (f, x) => { writeFileSync(join(dir, f), x); return join(dir, f); };
+  const mock = w('m.mjs', `globalThis.setTimeout = (f) => queueMicrotask(f); globalThis.fetch = async (u) => { const p = String(u).split('/bot/')[1]; return p === 'info' ? Response.json({ premiumId: '@anchoragekick' }) : p.startsWith('followers') ? Response.json({ userIds: ['${U(1)}', '${U(8)}'] }) : Response.json({ displayName: 'x' }, { status: Number(process.env.ST) }); };`);
+  const run = (st) => { const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/fetch-followers.mjs', w('e.json', JSON.stringify(data)), w('t.json', '{"LINE_SOURCE_ACCESS_TOKEN":"x"}'), join(dir, st)], { cwd: new URL('..', import.meta.url), env: { ...process.env, ST: st } }); return [r.status, existsSync(join(dir, st, 'match.json'))]; };
+  try { assert.deepEqual([run('200'), run('404'), run('500')], [[0, true], [0, true], [1, false]]); } finally { rmSync(dir, { recursive: true, force: true }); }
 });

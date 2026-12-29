@@ -1,5 +1,5 @@
 import { cleanMedia, withImage } from './reply-client.js';
-import { REPLIES, KEYWORDS, AUTO_REPLY, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
+import { REPLIES, KEYWORDS, AUTO_REPLY, OLD_BUTTON, COUPONS, STORES, ON_FOLLOW, ON_REFOLLOW } from './config/content.js';
 import { SCENARIOS, loadScenarios } from './scenarios.js';
 import { DEFAULT_MENU } from './config/richmenus.js';
 import { convertEmoji } from './emoji.js';
@@ -9,7 +9,7 @@ import { personToken } from './links.js';
 import { runRules } from './rules.js';
 import { applyInflow } from './inflow.js';
 import { RUNNING } from './stop.js';
-import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
+import { incomingRow, knownButton, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
 
@@ -333,7 +333,11 @@ export class Engine {
       const data = new URLSearchParams(ev.postback?.data || '');
       const key = data.get('r');
       await this.log(userId, 'postback', ev.postback?.data || '');
-      const r = key && REPLIES[key];
+      const r = knownButton(ev) && REPLIES[key];
+      if (!r && row) {
+        const u = await this.getUser(userId);
+        try { await reply(await this.render(u, OLD_BUTTON.messages)); } finally { if (isNew) await this.notifyStaff(u, row); }
+      }
       if (r) {
         const u = await this.getUser(userId);
         await reply(await this.render(u, r.messages || []));

@@ -52,13 +52,15 @@ node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehea
 node scripts/copy-chat-media.mjs import-data/chunks-rehearsal/media.json --bucket anchorage-line-media --check
 
 # 2 回目（最後の差分）の練習：ブラウザで run({ fresh: true }) → save() のあと。書き込みなし
+node scripts/link-menus.mjs --read <トークン> --out import-data/menus-rehearsal2
 node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
-node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal2/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
 
 # 確認の SQL が、この PC から動くか（本番 D1 の読み取り。許可のあと。まだ何も入れていないので「この回の印 0」が正しい）
 node scripts/d1-check.mjs import-data/cutover-rehearsal/check.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-last.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/tried.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/moved.sql
 ```
 
 **予行で作った `cutover-rehearsal/` の SQL は、当日に使いません。** 当日の最新の書き出しから作り直します。
@@ -140,5 +142,7 @@ LINE 公式の友だち数（2,815）とは合いません。プロラインに�
 | 再開する人の突き合わせ | NOT RUN |
 | 抜き取り 10 人以上 | NOT RUN |
 | 当日の時間の見込み | NOT RUN |
+| プロラインの古いメニューのタブと、質問のボタンの中身（`r=…` で始まらないこと。始まるものがあれば、CRM の別の答えになるので直す） | NOT RUN |
+| 「会員登録完了」の 1 通目から 21 番の 1 通目までの時間（1 人分。1 時間後なら想定どおり。翌日の 18:00 なら、再開の計算を直す） | NOT RUN |
 
-終わったら、本番トークンの一時ファイルを消します（当日にもう一度作ります）。
+本番トークンの一時ファイルは、当日も使うので残します。切替が終わり、元に戻さないと決めたら消します。

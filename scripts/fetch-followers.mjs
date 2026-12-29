@@ -32,18 +32,20 @@ for (let start = ''; ;) {
 const base = convertAll(JSON.parse(readFileSync(exportFile, 'utf8')));
 const known = new Set(base.users.map((u) => u.user_id));
 const todo = [...new Set(ids)].filter((id) => !known.has(id));
-const candidates = []; let failed = 0;
+const candidates = []; let failed = 0, gone = 0;
 const queue = [...todo];
 await Promise.all(Array.from({ length: 8 }, async () => {
   for (let id; (id = queue.shift());) {
     const r = await get(`profile/${id}`);
-    if (r.status === 200) candidates.push({ user_id: id, display_name: r.body.displayName }); else failed++;
+    if (r.status === 200) candidates.push({ user_id: id, display_name: r.body.displayName }); else if (r.status === 404) gone++; else failed++; // 404 は、読んでいる間にブロックした人
   }
 }));
+// 読めなかった人を抜いたまま照合すると、その人の履歴と続きが漏れるので、作らない
+if (failed) { console.error(`名前を読めない人が ${failed} 人いるため、照合を作っていません。もう一度実行してください`); process.exit(1); }
 const m = matchByName(base.unresolved, candidates);
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'match.json'), JSON.stringify({ idMap: m.idMap, extra: m.extra }, null, 1));
 writeFileSync(join(out, 'ambiguous.json'), JSON.stringify(m.ambiguous, null, 1));
-console.log(JSON.stringify({ LINEの友だち: ids.length, プロラインでID取得済み: ids.length - todo.length, 名前を取得: candidates.length, 名前を取得できず: failed,
+console.log(JSON.stringify({ LINEの友だち: ids.length, プロラインでID取得済み: ids.length - todo.length, 名前を取得: candidates.length, 読む間にブロックした人: gone,
   名前で照合できた人: Object.keys(m.idMap).length, 決められない名前: m.ambiguous.length, 決められないLINE側の人: m.held, 導入前からの友だち: m.extra.length,
   照合後もID未取得: base.unresolved.length - Object.keys(m.idMap).length }, null, 2));

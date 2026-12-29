@@ -50,9 +50,9 @@ if (args.includes('--upload')) {
   console.log(`アップロード済み ${sent.size} / ${list.length}`);
   if (failed) die('失敗したものがあります。同じコマンドをもう一度実行すると、残りだけを送ります');
   // 全部そろってから取り込み待ちに登録する
-  const q = join(dir, 'queue.sql');
-  writeFileSync(q, `INSERT OR IGNORE INTO import_chunks (key,n) VALUES ${list.map((c) => `('${c.key}',${c.n})`).join(',')};`);
-  await wr(['d1', 'execute', db, '--remote', '--yes', `--file=${q}`]);
+  // wrangler の --file は、流している間 D1 が応えず、届いたメッセージが落ちるので使わない。何度流しても同じ
+  if (list.some((c) => !/^[\w./-]+$/.test(c.key) || !Number.isSafeInteger(c.n))) die('manifest.json の中身が正しくありません');
+  for (let i = 0; i < list.length; i += 100) await wr(['d1', 'execute', db, '--remote', '--yes', '--command', `INSERT OR IGNORE INTO import_chunks (key,n) VALUES ${list.slice(i, i + 100).map((c) => `('${c.key}',${c.n})`).join(',')}`]);
   console.log('取り込み待ちに登録しました');
   process.exit(0);
 }
