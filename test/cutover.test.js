@@ -211,9 +211,9 @@ test('停止中に友だち追加して入会した人: 再開しても、会員
 });
 
 test('ブロックの解除: 入会完了を待つ人は見込み客に戻さず、あいさつを待つ人に会員有無の質問を 2 回始めない', async () => {
-  for (const [join, want] of [['40', ['40']], [null, ['1']]]) {
+  for (const [join, want, next] of [['40', ['40']], [null, ['1']], [null, ['1', '4'], '33']]) { // 1 番の続きを画面で 4 番以外に変えていれば、4 番を始める
     const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, reply: async () => {}, push: async () => {}, linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) });
-    const ev = (type) => e.handleEvent({ type, source: { userId: U(5) }, replyToken: 'r' });
+    const ev = (type) => e.handleEvent({ type, source: { userId: U(5) }, replyToken: 'r' }); if (next) e.sc = { ...SCENARIOS, 1: { ...SCENARIOS['1'], enabled: true, next }, 4: { ...SCENARIOS['4'], enabled: true } };
     await ev('follow'); if (join) await e.enroll(U(5), join); const menu = (await e.getUser(U(5))).rich_menu; await ev('unfollow'); await ev('follow');
     assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), want);
     if (join) assert.equal((await e.getUser(U(5))).rich_menu, menu);
@@ -225,7 +225,7 @@ test('切り戻しの順番: 管理画面・手順書の本文・コマンド欄
   const parts = { 画面: read('src/extra-pages.js').split('<ol>')[1].split('</ol>')[0], 本文: guide.split('## 5. 元に戻す')[1].split('**「稼働中」に戻すと')[0].split('次の順番で戻します')[1].split('1. **あなた**')[1], コマンド欄: guide.split('### 元に戻すときのコマンド')[1].split('```')[1], 文書: read('docs/webhook-failover.md').split('## 手順')[1].split('### 止まるもの')[0] };
   for (const [name, text] of Object.entries(parts)) {
     let at = -1;
-    for (const step of ['配信をすべて止める', 'Webhook URL', '予約返信', 'こんにちは', 'メニュー', '15 ?分以上', '入会した人と店舗を答えた人だけを', '入会した人は店舗の「会員登録完了」へ', '店舗を答えた人は、?店舗のタグを付けて ?21 ?番へ', '会員に移さ', '「稼働中」に戻', '残りの人', 'QR ?(を|に)']) {
+    for (const step of ['配信をすべて止める', 'Webhook URL', '予約返信', 'こんにちは', 'メニュー', '15 ?分以上', '入会した人と店舗を答えた人だけを', '見込み客向けのシナリオから外す', '入会した人は店舗の「会員登録完了」へ', '届いていれば ?21 ?番へ', '店舗を答えた人は、?店舗のタグを付けて ?21 ?番へ', '会員に移さ', '「稼働中」に戻', '残りの人', 'QR ?(を|に)']) {
       const m = text.slice(at + 1).search(new RegExp(step)); assert.ok(m >= 0, `${name}: 「${step}」が無いか、順番がちがう`); at += 1 + m;
     }
   }

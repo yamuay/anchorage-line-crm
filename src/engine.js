@@ -286,10 +286,10 @@ export class Engine {
         await this.log(userId, 'refollow', '');
         const u = await this.getUser(userId);
         await reply(await this.render(u, ON_REFOLLOW.messages));
-        // まだ会員になっていなくても、入会完了が控えていれば見込み客に戻さない。1 番が控えていれば、終わると 4 番が続くので、ここでは始めない
+        // まだ会員になっていなくても、入会完了が控えていれば見込み客に戻さない。1 番が控えていて、続きが 4 番のままなら、ここでは始めない（続きは画面で変えられる）
         const wait = (await this.db.prepare("SELECT scenario FROM enrollments WHERE user_id=? AND status IN ('active','held')").bind(userId).all()).results.map((x) => x.scenario);
-        const joining = Object.values(STORES).some((s) => wait.includes(s.done));
-        if (!u.member && !joining) await this.applyActions(userId, { menu: ON_REFOLLOW.menuIfNotMember, start: wait.includes(ON_FOLLOW.start[0]) ? [] : ON_REFOLLOW.startIfNotMember });
+        const joining = Object.values(STORES).some((s) => wait.includes(s.done)), all = await this.scenarios();
+        if (!u.member && !joining) await this.applyActions(userId, { menu: ON_REFOLLOW.menuIfNotMember, start: ON_REFOLLOW.startIfNotMember.filter((id) => !wait.some((w) => ON_FOLLOW.start.includes(w) && all[w]?.enabled && all[w].next === id)) });
         else if (u.rich_menu) await this.setMenu(userId, u.rich_menu);
       } else {
         await this.upsertUser(userId, { display_name: name, followed_at: this.now() });
