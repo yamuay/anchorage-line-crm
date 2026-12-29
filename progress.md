@@ -7,7 +7,7 @@
 
 > Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。STEP-016 を先にマージする）。文書だけで、コードと本番は変えていない。
 
-- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A8_summary.md`、`review_feedback/STEP-018_A1_summary.md`、`README.md`、`docs/inflow-setup.md`、`docs/cutover-guide.md`（解約後のトークンの再発行の順番）、`feature_list.json`、`progress.md`
+- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A9_summary.md`、`review_feedback/STEP-018_A1_summary.md`、`README.md`、`docs/inflow-setup.md`、`docs/cutover-guide.md`（解約後のトークンの再発行の順番）、`feature_list.json`、`progress.md`
 - **C4（切り戻しの 3 か所の一致）**: `docs/webhook-failover.md`・`docs/cutover-guide.md` の 5・管理画面の設定ページの順番は STEP-016 でそろえた。管理画面に出るのは次の deploy のあと
 - **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
 - **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
@@ -20,7 +20,8 @@
 - **取り込み**: PR 31・33・34 をマージしたあとの `origin/main` を取り込み、`--file` の注意と、STEP-018 の残りの P2 を足した。`review_feedback/STEP-018_A1_summary.md` も、この PR に入れた
 - **Codex 呼び出し**: OPS-003-A8（8/10、`2ea0479`、パッチ SHA-256 `0c43d071567c5c6bc5706bc66a2832790ca25aa1de3dc908c9073977431744be`）FAIL（P0 0・P1 1・P2 5）。6 件とも直した。要約は `review_feedback/OPS-003_A8_summary.md`
 - **本番への反映**: 2026-12-29 17:26 に `6e1b2a9`（PR 31・33・34）を反映。版 `6bd551fc-732e-48b2-9474-fd6348c1ee73`、前の版 `e53e94dd-c5ea-4e55-9772-de51d816b657`。Ryota が決定カード「マージした変更を、アンカレ・ステップの本番に反映してよいですか？」で「今反映してよい」を選択。`npm test` は Windows（Node 26.15.0）でも 149 件 PASS。migration・secret・Webhook は触っていない。停止のボタンを押しての確認は NOT RUN
-- **NOT RUN**: A8 の修正の Codex レビュー（A9）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **Codex 呼び出し**: OPS-003-A9（9/10、`6d142ef`、パッチ SHA-256 `bbdf7359949140a169ac510a18f8a832749feacaaf8dccc4388f5e4f3b849e36`）FAIL（P0 0・P1 1・P2 1。どちらも解約後のトークンの再発行）。古いトークンを 24 時間残す手順にして、2 件とも直した。要約は `review_feedback/OPS-003_A9_summary.md`
+- **NOT RUN**: A9 の修正の Codex レビュー（A10）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
 
