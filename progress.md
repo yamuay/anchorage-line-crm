@@ -17,8 +17,9 @@
 - **受け入れ確認**: Ryota 2026-12-29「B、C、Dオッケーです」→ B・C・D も PASS にした。続けて「Eオッケーです。」→ **A〜E すべて PASS**
 - **予行の日時**: Ryota 2026-12-29「1/4〜1/5で都合のよい時間は9時です。」→ 1/4（月）9:00、予備 1/5（火）9:00（日の割り当ては Claude の読み取り）
 - **Codex 呼び出し**: STEP-016-A3（3/10、`b70eb62`、パッチ SHA-256 `8db301f2967b0f3fb2967addc604d6c0de6c4fe7566c12c54720deeba4cc2005`）FAIL（P0 0・P1 4・P2 4）。要約と対応は `review_feedback/STEP-016_A3_summary.md`
-- **PASS**: `npm test` 131 件（Linux、Node 22、A3 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES と 5 つの UNION）が動くこと（表を読まない SELECT 1 回）
-- **NOT RUN**: A3 の修正の Codex レビュー（A4）、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
+- **Codex 呼び出し**: STEP-016-A4（4/10、`ca0370d`、パッチ SHA-256 `01a3744deffe0d87027138b7f3d8b362cea1f3d53fb3cb21b56c8eb038874281`）FAIL（P0 0・P1 7・P2 2）。要約と対応は `review_feedback/STEP-016_A4_summary.md`
+- **PASS**: `npm test` 131 件（Linux、Node 22、A4 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES、WITH RECURSIVE、5 つの UNION）が動くこと（お客様の表を読まない SELECT 2 回）
+- **NOT RUN**: A4 の修正の Codex レビュー（A5）、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
 - **自分の解釈で決めたこと**: (1) 停止中も、1 人あてに予約した返信・お客様への自動返信・スタッフの返信は止めない (2) 止めても位置と予約の時刻は残す (3) 書き出しは、合わないときに保存を止める側に倒す
 - **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) この版を本番に反映してよいか
 

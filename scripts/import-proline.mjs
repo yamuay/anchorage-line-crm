@@ -102,8 +102,9 @@ if (chunkDir) {
     writeFileSync(lostFile, JSON.stringify(lost.map((key) => ({ key, 理由: '' })), null, 1));
     die(`前に取り込んだ履歴のうち ${left.length} 件が、今回の書き出しに見つかりません（消された・書き換わった・書き出しが欠けている）。取り込みのファイルは作っていません。${lostFile} の 1 件ずつに理由を書き、--accept-lost でそのファイルを渡してください`);
   }
-  // 総件数が分からず、前の履歴とも比べられない部屋（新しい友だちなど）。プロラインの画面で確かめるまで、配信を始めない
-  const known = new Set(prev.map((row) => row[IMPORT_COLS.indexOf('ext_id')].split(':')[1])), unsure = (data.unsure || []).filter((id) => !known.has(String(id)));
+  // 総件数が分からない部屋。前の履歴があれば「前の分が全部ある」ことだけは確かめてあるが、新着が全部あるかは分からない
+  const known = new Set(prev.map((row) => row[IMPORT_COLS.indexOf('ext_id')].split(':')[1])), unsure = { 初めての部屋: [], 前の分はある部屋: [] };
+  for (const id of data.unsure || []) unsure[known.has(String(id)) ? '前の分はある部屋' : '初めての部屋'].push(id);
   mkdirSync(chunkDir, { recursive: true });
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;
@@ -114,7 +115,7 @@ if (chunkDir) {
   writeFileSync(join(chunkDir, 'media.json'), JSON.stringify(Object.fromEntries(r.media), null, 1));
   console.log(`履歴 ${fresh.length}件を ${list.length}ファイル（${(size / 1e6).toFixed(1)}MB）に分けました`);
   writeFileSync(join(chunkDir, 'unsure.json'), JSON.stringify(unsure));
-  console.log(`全部読めたか確かめられない部屋: ${unsure.length}${unsure.length ? '（unsure.json。プロラインの画面で、最初と最後の1通があるかを1人ずつ確かめる）' : ''}`);
+  console.log(`総件数で確かめられない部屋（unsure.json）: 初めての部屋 ${unsure.初めての部屋.length}、前の分はある部屋 ${unsure.前の分はある部屋.length}。0 でなければ docs/cutover-rehearsal.md の「増えた履歴」のとおりに画面と比べる`);
 }
 if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);

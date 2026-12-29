@@ -6,7 +6,7 @@ import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
 import { SWITCH_SQL } from '../../src/stop.js';
 import { RICH_MENUS } from '../../src/config/richmenus.js';
 
-export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now, again = false, crm = [] }) {
+export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now, again = false, crm = [], known = null }) {
   // プロラインの履歴から分かるのは「組み込みの何通目か」。画面で編集したシナリオは、編集後の位置に直す
   const edited = mergeScenarios(scenarios);
   const moved = Object.fromEntries(Object.keys(SCENARIOS).map((id) => [id, remapSteps(edited[id].steps.map((s) => s.base ?? null), SCENARIOS[id].steps.length)]));
@@ -93,12 +93,24 @@ SELECT EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop') AS �
   (SELECT COUNT(*) FROM enrollments WHERE status IN ('active','held') AND created_at<${now}) AS 前の回の続き,
   (SELECT COUNT(*) FROM broadcasts WHERE status IN ('sending','scheduled') AND created_at<${now}) AS 前の回の一斉配信,
   (SELECT COUNT(*) FROM held h WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)) AS ブロック中などで入らない人;\n`,
+    // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、残った保留 0、始まる人＋手で止めた人＝入れた保留、でなければ再開しない
+    'check-start.sql': `SELECT EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop') AS 停止中,
+  COALESCE(SUM(status='held'),0) AS 残った保留, COALESCE(SUM(status='active' AND created_at=${now}),0) AS 始まる, COALESCE(SUM(status='cancelled' AND created_at=${now}),0) AS 手で止めた,
+  COALESCE(SUM(created_at=${now}),0) AS 入れた保留, COALESCE(SUM(status='active' AND created_at>${now}),0) AS あとから始めた FROM enrollments;\n`,
+    // もう一度切り替えるとき、1-again.sql の「前」に流して控える（読むだけ）。取り消されるのに、今回の保留では引き継がない続き（CRM で始まった入会など）
+    ...(again ? { '0-carry.sql': `WITH ${HELD}
+SELECT e.id, e.user_id, e.scenario, e.step, e.next_at, e.created_at, e.status FROM enrollments e
+WHERE e.status IN ('active','held') AND e.created_at<${now} AND NOT EXISTS (SELECT 1 FROM held h WHERE h.user_id=e.user_id AND h.scenario=e.scenario)
+ORDER BY e.user_id, e.id;\n` } : {}),
     // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った・送ったかもしれない分の一覧。
-    // 送る前に位置を進めるので、進んでいるのに「送信済み」の記録が無い人は「不明」（処理が途中で切れた・応答が無かった）
-    'tried.sql': `WITH ${HELD}
+    // 送る前に位置を進めるので、始めの位置から今の位置までのうち「送信済み」の記録が無い通は、すべて「不明」（処理が途中で切れた・応答や記録が無かった）
+    'tried.sql': `WITH RECURSIVE ${HELD},
+n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200)
 SELECT user_id, detail AS 内容, '送信済み' AS 結果 FROM events WHERE kind='sent' AND at>=${now} AND detail LIKE '%#%'
-UNION SELECT e.user_id, e.scenario||'#'||e.step, '不明' FROM enrollments e LEFT JOIN held h ON h.user_id=e.user_id AND h.scenario=e.scenario AND e.created_at=${now}
-  WHERE e.created_at>=${now} AND e.step>COALESCE(h.step,0) AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||e.step AND v.at>=${now})
+UNION SELECT e.user_id, e.scenario||'#'||n.i, '不明' FROM enrollments e LEFT JOIN held h ON h.user_id=e.user_id AND h.scenario=e.scenario AND e.created_at=${now}
+  JOIN n ON n.i>COALESCE(h.step,0) AND n.i<=e.step
+  WHERE e.created_at>=${now} AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||n.i AND v.at>=e.created_at
+    AND NOT EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=e.user_id AND x.scenario=e.scenario AND x.id>e.id AND x.created_at<=v.at))
 UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${now} AND detail LIKE '%#%:%'
 UNION SELECT user_id, 'ルール'||detail, '要確認' FROM events WHERE kind='rule' AND at>=${now}
 UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${now}
@@ -106,5 +118,10 @@ ORDER BY 3, 1;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
   };
+  // 当日の 2 回目（手順 7）。最初の回のあとに増えた友だちだけを足す。位置やタグを書きかえる SQL は作らない
+  if (known) {
+    const had = new Set(known), more = users.filter((u) => !had.has(u.user_id)), ids = new Set(more.map((u) => u.user_id));
+    return { users, held, late, noId, diff, more, files: { 'new-users.sql': [...toSql({ users: more, tags: tags.filter(([u]) => ids.has(u)), messages: [] }, now)].join('') || '-- 増えた友だちはいません\n' }, off: [] };
+  }
   return { users, held, late, noId, diff, files, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
 }

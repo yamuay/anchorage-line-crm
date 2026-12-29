@@ -27,6 +27,8 @@ export async function changeSettings(engine, form) {
     if (form.op === 'keyword_save') { await saveKeyword(db, form, now); return { flash: 'キーワードを保存しました。' }; }
     if (form.op === 'keyword_delete') { await db.prepare('DELETE FROM keyword_rules WHERE keyword=?').bind(form.keyword || '').run(); return { flash: 'キーワードを削除しました。' }; }
     if (form.op === 'delivery' && ['stop', 'go'].includes(form.to)) {
+      // 切替で入れた「保留」が残ったまま再開すると、新しい人だけが動き、移した人が止まったままになる（STEP-016 A4 指摘6）
+      if (form.to === 'go') { const { held } = await stopStatus(db); if (held) return { flash: `切替の「保留」が ${held}件残っているため、再開していません。担当のClaudeに、保留の解除（4-start.sql）を確かめてもらってください。` }; }
       await setDelivery(db, form.to === 'stop'); await engine.log(null, 'delivery', form.to);
       return { flash: form.to === 'stop' ? '配信をすべて止めました。' : '配信を再開しました。' };
     }
@@ -42,7 +44,7 @@ export async function changeSettings(engine, form) {
 // 配信をまとめて止めるスイッチと、Webhookの切り戻し手順（詳しくは docs/webhook-failover.md）
 const failover = (st, S) => `<h3 id="failover">配信の停止と、Webhookの切り戻し（目安15分）</h3>
   <div class="card"><b>配信：${st.stopped ? '停止中' : '動いています'}</b>
-  <p class="small">送信待ちのシナリオ ${st.waiting}件 ／ 送信中・予約中の一斉配信 ${st.broadcasts}件 ／ 一斉配信の結果を待っている人 ${st.moving}人 ／ 1人あての予約返信 ${st.replies}件</p>
+  <p class="small">送信待ちのシナリオ ${st.waiting}件${st.held ? ` ／ 切替の保留 ${st.held}件` : ''} ／ 送信中・予約中の一斉配信 ${st.broadcasts}件 ／ 一斉配信の結果を待っている人 ${st.moving}人 ／ 1人あての予約返信 ${st.replies}件</p>
   ${st.stopped ? post(`${S}#failover`, { op: 'delivery', to: 'go' }, '<button>配信を再開する</button>', '止めていた間に時刻が過ぎたものは、再開するとすぐに送られます。プロラインに戻していたときは押さないでください。再開しますか？') : post(`${S}#failover`, { op: 'delivery', to: 'stop' }, '<button>配信をすべて止める</button>', 'シナリオと一斉配信をすべて止めます。止めますか？')}
   <p class="small">止まるもの：シナリオ、一斉配信、IF-THENルールのメッセージ。止まらないもの：お客様への自動返信、スタッフの返信、1人あての予約返信、新着通知。止めても、続きの位置と予約の時刻は残ります。</p></div>
   <div class="card"><p class="small">アンカレ・ステップが応答しない・二重に届くなどのときに、LINEの受け口をプロラインへ戻す手順です。プロラインを解約するまで使えます。担当：オーナー（Ryota）。</p>
@@ -50,8 +52,8 @@ const failover = (st, S) => `<h3 id="failover">配信の停止と、Webhookの�
   <li>LINE Developers で本番チャネル（@anchoragekick）を開き、「Messaging API設定」の Webhook URL を、控えておいたプロラインのURLに書き換えて「更新」→「検証」（成功を確認）</li>
   <li>この画面を開き直し、「停止中」のままで、「一斉配信の結果を待っている人」が 0 人になったことを確かめる（シナリオとルールの分は、この数に入りません。止める直前に送り始めたものは取り消せません）。1人あての予約返信は止まらないので、いらないものは友だちの画面で取り消す</li>
   <li>自分のLINEから本番アカウントに「こんにちは」を1通送り、プロラインの自動返信が届くことを確認</li>
-  <li>担当のClaudeに、リッチメニューを元に戻すことと、アンカレ・ステップから送った分と「送れたか分からない分」の一覧を頼む</li>
-  <li>最後に、止めてから15分以上たってから（止めた瞬間に動いていた送信が終わるのを待つため）、プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す。一覧に「不明」がある通は、その人のトークで届いたかを確かめるまで「工事中」のままにする（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li></ol>
+  <li>担当のClaudeに、リッチメニューを元に戻すことを頼む。<b>止めてから15分以上たったら</b>、アンカレ・ステップから送った分と「送れたか分からない分」の一覧を頼む（早く作ると、止めた瞬間に動いていた分が入りません）</li>
+  <li>最後に、一覧を見て、通ごとに戻すかを決めてから、プロラインで「稼働中」に戻す。「送信済み」の人がいる通は、戻すとその人にもう一度届くことがあり、「不明」の人がいる通は、届いたかを確かめるまで「工事中」のままにする</li></ol>
   <p class="small">この画面が開かないときの止め方と詳しい手順：<a href="https://github.com/yamuay/anchorage-line-crm/blob/main/docs/webhook-failover.md" target="_blank" rel="noopener">docs/webhook-failover.md（GitHub）</a></p></div>`;
 
 export async function settingsPage(engine, { flash, issued } = {}, { q = '', pick = '' } = {}) {

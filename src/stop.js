@@ -11,6 +11,7 @@ export async function setDelivery(db, stop) { await db.prepare(SWITCH_SQL).bind(
 // 止めたあとに確かめる数。moving は「送ると決めたが、結果をまだ書いていない」もの（止める直前に始まった分）
 export const stopStatus = (db) => db.prepare(`SELECT NOT ${RUNNING} AS stopped,
   (SELECT COUNT(*) FROM enrollments WHERE status='active') AS waiting,
+  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS held,
   (SELECT COUNT(*) FROM broadcasts WHERE status IN ('sending','scheduled')) AS broadcasts,
   (SELECT COUNT(*) FROM broadcast_recipients WHERE status=1) AS moving,
   (SELECT COUNT(*) FROM scheduled_messages WHERE status='waiting') AS replies`).first();

@@ -187,15 +187,17 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 ### 手順7 最後の差分を確かめて、配信を始める（Claude、書き出しの時間＋約30分）
 **保留を解くのは、最後の差分を確かめたあとです。** 先に解くと、手順1〜5の間に動きがあった人へ、古い位置から送ってしまうことがあります。
 
-1. プロラインをもう一度書き出し（`run({ fresh: true })`）、手順1〜5の間に増えた履歴を取り込む。`check-import.mjs` が「完了」になるまで待つ。`unsure.json`（全部読めたか確かめられない部屋）があれば、1人ずつプロラインの画面で、最初と最後の1通が入っているかを確かめる。**終わるまで配信を始めない**
-2. プロラインを止めたあとに動きがあった人（`late.json`）を1人ずつ確かめる
+1. プロラインをもう一度書き出し（`run({ fresh: true })`）、手順1〜5の間に増えた履歴を取り込む。`check-import.mjs` が「完了」になるまで待つ。`unsure.json`（総件数で確かめられない部屋）があれば、`docs/cutover-rehearsal.md` の「増えた履歴」のとおりにプロラインの画面と比べる。**終わるまで配信を始めない**
+2. この書き出しで、`cutover.mjs` を `--since`（手順2で作ったフォルダ）を付けてもう一度動かす。手順2のあとに増えた友だちだけが入った `new-users.sql` ができるので、それを流す（流さないと、その人は管理画面に出ず、シナリオも始められません）
+   続けて、プロラインを止めたあとに動きがあった人（作り直した `late.json`）を1人ずつ確かめる
    - 新しい友だち：あいさつが届いていなければ、管理画面からシナリオを始める
    - ボタンやキーワードを送った人：プロラインが答えた内容に合わせて、保留の取り消し・シナリオの開始・タグを直す。始めたいシナリオに「保留」があるときは、**先にその行の「停止」を押して**から始める（保留のままだと始まりません）
    - 「停止中」のままなので、ここで始めたものもまだ送られません
    - 終わったら、直した人数をあなたに伝える
 3. 全員のリッチメニューをCRM用に切り替える
 4. **始めてよいかを決める。** 配信は夕方17:45ごろからなので、**17:30までに**1〜3が終わらなければ、始めずにあなたと相談する。ここまでは、CRMからシナリオを1通も送っていないので、プロラインに戻しても二重になりません
-5. 保留を解除し（`4-start.sql`。12/19時点では70人が配信途中でした）、最後に「設定」で「配信を再開する」を押す
+5. 保留を解除し（`4-start.sql`。12/19時点では70人が配信途中でした）、`check-start.sql` で「停止中 1、残った保留 0、始まる＋手で止めた＝入れた保留」を確かめてから、「設定」で「配信を再開する」を押す。保留が残っていると、再開のボタンは断ります
+   - 残っていたら、`4-start.sql` をもう一度流して確かめ直す（何度流しても同じ）。数が合わないときは再開しない
 
 ### 手順8 店舗のQRコードを差し替える（あなた）
 4店舗の入会申込QRを新しいものに替え、1店舗で実際に読み取って、申込フォームの案内が届くことを確かめます。
@@ -250,8 +252,8 @@ CRM用のメニューを本番アカウントに作ります。今のメニュ�
 2. **あなた**：LINE DevelopersのWebhook URLを、メモしておいた元のURLに戻し、「検証」を押す
 3. **あなた**：画面を開き直し、「停止中」のままで、「一斉配信の結果を待っている人」が0人になったことを確かめる（シナリオの分は入りません）
 4. **Claude**：リッチメニューを元のものに戻す
-5. **Claude**：止めてから15分以上たってから、`tried.sql` でCRMから送った分と「送れたか分からない分」を一覧にし、人数を伝える
-6. **あなた**：5の一覧を見てから、プロラインで「工事中」にしたメッセージを「稼働中」に戻し、「保存」を押す。「不明」がある通は、届いたかを確かめ終わるまで「工事中」のままにする
+5. **Claude**：止めてから15分以上たってから、`tried.sql` でCRMから送った分と「送れたか分からない分」を一覧にし、通ごとの人数を伝える
+6. **あなた**：5の一覧を見て、通ごとに戻すかを決めてから（決め方は `docs/webhook-failover.md`）、プロラインで「工事中」にしたメッセージを「稼働中」に戻し、「保存」を押す。「不明」がある通は、届いたかを確かめ終わるまで「工事中」のままにする
 
 **「稼働中」に戻すと、止まっていた人にそのメッセージが配信されます**（プロラインのFAQより）。CRMからすでに同じメッセージを送っていると、二重に届きます。戻すかどうかは、できるだけCRMの配信を始める前（当日17:30まで）に決めます。
 
@@ -260,9 +262,10 @@ CRMを使っていた間のやり取りは、プロラインには残りませ�
 ### もう一度切り替えるとき
 CRMは「停止中」のままにして、「配信を再開する」は押しません。日を決めて、「2. 切替当日」をもう一度行います。違うのは次の点です。
 - `cutover.mjs` に **`--again`** を付ける。テスト用データを消す `1-clear-test.sql` は**使わない**（CRMで受けたお客様のトークまで消えるため）。代わりにできる `1-again.sql` が、前の回の続きを取り消し、送信中の一斉配信を一時停止に、予約を下書きに戻す。**先に、予約の時刻とクリック計測の設定を控える**
-- 今のCRMの友だちを書き出して `--crm` に付ける。CRMとプロラインで、店舗・会員・タグ・ブロックが違う人の一覧（`diff.json`）ができる。どちらが新しいかは人によるので自動では上書きせず、**1人ずつ確かめて、配信を始める前に管理画面で直す**。プロラインでは送信可能なのにCRMでブロック中の人だけは、`2-users.sql` が送信可能に戻す
+- 今のCRMの友だちを書き出して `--crm` に付ける。CRMとプロラインで、店舗・会員・タグ・ブロックが違う人の一覧（`diff.json`）ができる。どちらが新しいかは人によるので自動では上書きせず、**1人ずつ確かめて、配信を始める前に管理画面で直す**。ブロックは管理画面では直せません。プロラインでは送信可能なのにCRMでブロック中の人は、`2-users.sql` が送信可能に戻します。逆（戻している間にブロックした人）はそのままですが、LINEはブロック中の人に届けないので、送信済みの人数に数えられるだけです
+- **`1-again.sql` の前に、`0-carry.sql`（読むだけ）の結果を控える。** 前の回にCRMで始まった続き（入会の案内など）のうち、今回の保留では引き継がれないものの一覧です。`1-again.sql` はこれも取り消すので、1人ずつ「管理画面で始め直す」「プロラインが送ったので不要」のどちらかを決め、全員分が決まるまで配信を始めない
 - 1つ流すたびに `check.sql` で確かめ、保留の数が予定と違う・前の回の続きが残っているときは、先へ進まない。4つのSQLは、必ず同じ回に作った同じフォルダのものを使う
-- 最後の差分を確かめて `4-start.sql` を流したあと、「配信を再開する」を押す
+- 最後の差分を確かめて `4-start.sql` を流し、`check-start.sql` で確かめたあと、「配信を再開する」を押す
 
 ---
 
@@ -302,6 +305,7 @@ node scripts/import-proline.mjs --upload import-data/chunks-0106 --bucket anchor
 # 全部入ったかを確かめる（これまでに入れたフォルダを全部並べる。「完了」以外なら進まない）
 npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT key,n,status,inserted FROM import_chunks" > import-data/import-rows.json
 node scripts/check-import.mjs import-data/import-rows.json import-data/chunks import-data/chunks-0106
+#   前日にも入れたとき：… import-data/chunks import-data/chunks-0105 import-data/chunks-0106 ／ 最後の差分のあと：そのうしろに import-data/chunks-0106b も足す
 
 # 4. D1のバックアップ → 「配信をすべて止める」→ 1-clear-test.sql → 2-users.sql → 3-held.sql → check.sql（確認）の順に流し、件数を照合
 npx wrangler d1 export anchorage-line-crm --remote --output import-data/before-cutover.sql
@@ -310,11 +314,11 @@ npx wrangler d1 export anchorage-line-crm --remote --output import-data/before-c
 node scripts/setup-richmenus.mjs --production <トークンの一時ファイル> > import-data/richmenus.sql
 
 # 6. 動作確認の後：もう一度書き出す（run({ fresh: true })）→ 3 と同じ形で差分を入れる（フォルダと --prefix は 20270106b、--after に chunks-0106 も足す）→ check-import.mjs で「完了」
-#    → 2 と同じ cutover.mjs を別の --out で流し、late.json の人を1人ずつ確かめて直す（SQL は使わない）
-#    → メニューの一括切り替え → 最初に作った import-data/cutover/4-start.sql → 「配信を再開する」で配信開始
-node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/cutover/users-menu.json --ids import-data/richmenus.sql --yes
+#    → fetch-followers.mjs をもう一度 → 2 と同じ cutover.mjs に --since import-data/cutover --out import-data/cutover-last を付けて流す → new-users.sql だけを流す → late.json の人を1人ずつ確かめて直す
+#    → メニューの一括切り替え → 最初に作った import-data/cutover/4-start.sql → check-start.sql（確認）→ 「配信を再開する」で配信開始
+node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/cutover-last/users-menu.json --ids import-data/richmenus.sql --yes
 
 # 元に戻すとき：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に import-data/cutover/tried.sql で送った分の一覧（--remote の読み取り）
-# もう一度切り替えるとき：2 の cutover.mjs に --again と --crm を付け、4 は 1-again.sql → 2-users.sql → 3-held.sql → check.sql（1-clear-test.sql は使わない）
+# もう一度切り替えるとき：2 の cutover.mjs に --again と --crm を付け、4 は 0-carry.sql（控える）→ 1-again.sql → 2-users.sql → 3-held.sql → check.sql（1-clear-test.sql は使わない）
 node scripts/link-menus.mjs --rollback <トークンの一時ファイル> --original import-data/menus/original.json --yes
 ```

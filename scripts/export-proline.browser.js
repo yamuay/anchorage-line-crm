@@ -57,7 +57,7 @@
       before = sign; all.push(...l);
       if (g.last != null ? p >= g.last : !l.length) {
         if (total != null && all.length !== total) throw moved();
-        return all;
+        return Object.assign(all, { unsure: room && g.last == null && total == null });
       }
       if (!l.length) throw new Error(`最後（${g.last} ページ）の前の ${p} ページ目が空です`);
     }
@@ -88,6 +88,9 @@
     };
     const ng = [], empty = contacts.filter((c) => state.rooms[c.id] && !state.rooms[c.id].length).length;
     result.履歴が0件の人 = empty; result.総件数を確かめられない部屋 = Object.keys(state.rooms).filter((id) => state.unsure[id]).length;
+    // 総件数が分からない部屋の件数が、同じ大きな数でそろっているのは、1 回に返す上限で切れている疑い
+    const sizes = Object.keys(state.rooms).filter((id) => state.unsure[id]).map((id) => state.rooms[id].length), top = sizes.reduce((a, b) => Math.max(a, b), 0);
+    if (top >= 20 && sizes.filter((n) => n === top).length >= 3) ng.push(`いちばん多い ${top} 件ちょうどの部屋が ${sizes.filter((n) => n === top).length} つある（途中で切れている疑い）`);
     if (!contacts.length) ng.push('友だちが 0 人');
     if (new Set(contacts.map((c) => c.id)).size !== contacts.length) ng.push('同じ友だちが 2 回入っている');
     if (contacts.some((c) => c.id == null || typeof c.is_follow === 'undefined')) ng.push('友だちの id か is_follow が無い');
