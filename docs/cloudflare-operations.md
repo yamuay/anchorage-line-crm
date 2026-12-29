@@ -22,7 +22,7 @@
 
 | サービス | 上限 | 超えると | 今の目安 |
 |---|---|---|---|
-| Workers | 100,000 リクエスト/日、1 回の CPU 10 ミリ秒 | エラーを返す | LINE の受信 1 回・画面の表示 1 回・画像 1 枚が、それぞれ 1 リクエスト |
+| Workers | 100,000 リクエスト/日、1 回の CPU 10 ミリ秒 | エラーを返す。朝 9 時（UTC 0 時）に戻る | LINE の受信 1 回・画面の表示 1 回・画像 1 枚が、それぞれ 1 リクエスト |
 | D1 読み取り | **5,000,000 行/日** | **その日の問い合わせがすべて失敗する** | トーク全体を数えると、1 回で約 45 万行 |
 | D1 書き込み | **100,000 行/日** | 同じ | 履歴の取り込みは、書き込む前の見積もりで 1 日 6 万行を目安に止める（`src/importer.js` の `DAILY_ROWS`。少し超えることがある）。切替の SQL はこの数に入らないので、別に数える |
 | D1 の大きさ | 1 つ 500 MB（アカウント合計 5 GB） | 書き込めない | 約 140 MB（12/29、取り込み 93% の時点） |
@@ -55,7 +55,7 @@ Cloudflare に登録した値は、画面でもコマンドでも読み出せま
 
 ## 4. D1（データベース）
 
-- **表の変更**（`migrations/`）は、1 つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…` で流します。どこまで流したかの自動の記録は無いので、流したら `progress.md` に書きます。`ALTER TABLE` を含むものを 2 回流しません。**`--file` で流している間は D1 が応えなくなり、その間に届いたメッセージや友だち追加が落ちます。** CRM は処理が終わる前に LINE へ「ok」を返すので、落ちても LINE からは送り直されず、あとで `/admin` が開いても、落ちたものがあったかは分かりません。**切替のあとは、`--file` で流しません。** 表の変更は、中身を 1 文ずつふつうの問い合わせ（`--command`）で流せるかを、変更ごとに先に確かめます（テスト用の環境ができていれば、そこで試す）。1 文ずつ流せないもの・大きな表を作り直すものは、その間に届いたものを確かめて補う方法を決めるまで流しません。切替の当日に使う `last-users.sql` と `4-start.sql` は、`--file` ではなく `scripts/d1-apply.mjs` で流します（`docs/cutover-guide.md`）
+- **表の変更**（`migrations/`）は、1 つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…` で流します。どこまで流したかの自動の記録は無いので、流したら `progress.md` に書きます。`ALTER TABLE` を含むものを 2 回流しません。**`--file` で流している間は D1 が応えなくなり、その間に届いたメッセージや友だち追加が落ちます。** CRM は処理が終わる前に LINE へ「ok」を返すので、落ちても LINE からは送り直されず、あとで `/admin` が開いても、落ちたものがあったかは分かりません。**切替のあとは、本番の D1 には、どんな SQL も `--file` で流しません**（リッチメニューの `richmenus.sql` も同じ）。**`wrangler d1 export`（書き出し）も、動いている間はほかの問い合わせを受けられません。** 切替のあとの書き出しは、入口を閉じたときか、その間に届いたものを補う方法を決めたときだけにします。 表の変更は、中身を 1 文ずつふつうの問い合わせ（`--command`）で流せるかを、変更ごとに先に確かめます（テスト用の環境ができていれば、そこで試す）。1 文ずつ流せないもの・大きな表を作り直すもの・索引を足すもの（トークは約 23 万行あり、書き込みの枠を超えるおそれがある。先に行数を見積もる）は、その間に届いたものを確かめて補う方法を決めるまで流しません。切替の当日に使う `last-users.sql` と `4-start.sql` は、`--file` ではなく `scripts/d1-apply.mjs` で流します（`docs/cutover-guide.md`）
 - 順番は「表の変更 → `npm run deploy`」です
 - **まちがえて消した・壊したとき**：Time Travel で、過去 **7 日以内**（無料プラン）の好きな時点に戻す機能があります。ただし、**この文書に、全体を戻してそのまま再開する手順はありません。** データベース全体が戻るので、送信済みの記録・止めたシナリオ・使用済みのクーポン・計測つきのリンク・スタッフのログイン・停止のスイッチまで前の状態になり、同じメッセージがもう一度届く、使ったクーポンがまた使える、といったことが起きるためです
   - **ふだんは、全体を戻しません。** 壊れた行だけを、Claude が写しや控えと比べて直します（本番への書き込みなので、毎回 Ryota の許可のあと）
@@ -102,13 +102,13 @@ Cloudflare に登録した値は、画面でもコマンドでも読み出せま
 
 戻すときは「Deployments」で前の版を選べますが、**`ec713b1` より前には戻しません**（返信の添付が落ちるため。`docs/deploy-step-014.md`）。版を戻しても、データベースは戻りません。
 
-**切替（1/6）のあとは、「配信をすべて止める」がある版（STEP-016）より前にも戻しません。** 前の版は停止のスイッチを見ないので、「停止中」のつもりでも配信が動き、プロラインと二重に届くおそれがあります。戻せる版が無いときは、停止中のまま、直した版を出します。
+**切替（1/6）のあとに戻せるのは、2026-12-29 に反映した版 `6bd551fc-732e-48b2-9474-fd6348c1ee73`（コミット `6e1b2a9`。「配信をすべて止める」がある最初の版）か、それより新しい版だけです。** その前の `e53e94dd-…` には戻しません。 前の版は停止のスイッチを見ないので、「停止中」のつもりでも配信が動き、プロラインと二重に届くおそれがあります。戻せる版が無いときは、停止中のまま、直した版を出します。
 
 ## 8. 困ったとき
 
 | 起きたこと | 最初に見るところ |
 |---|---|
-| 自動返信も管理画面も止まった | D1 の枠（2）。使い切っていれば、朝 9 時に戻る（戻ると、止まっていた配信も動き出す）。**切替のあと解約までに、プロラインに戻すときは、9 時を待たずに** `docs/webhook-failover.md` の「データベースが使えないとき」へ進む。切替の前は、本番の Webhook を変えない |
+| 自動返信も管理画面も止まった | D1 と Workers の枠（2）。使い切っていれば、どちらも朝 9 時に戻る（戻ると、止まっていた配信も動き出す）。**切替のあと解約までに、プロラインに戻すときは、9 時を待たずに** `docs/webhook-failover.md` の「データベースが使えないとき」へ進む。切替の前は、本番の Webhook を変えない |
 | 自動返信だけが止まった | LINE Developers の Webhook の「検証」。401 なら `LINE_CHANNEL_SECRET` |
 | 管理画面に入れない | 同じ接続元で 15 分以内に 10 回まちがえると、**最初の失敗から 15 分**たつまで入れない。待っても入れないときは `docs/cutover-guide.md` |
 | 配信だけが来ない | cron（5）、LINE の通数の残り（管理画面の「集計」） |
@@ -133,6 +133,7 @@ Cloudflare に登録した値は、画面でもコマンドでも読み出せま
 - Workers の上限と料金：https://developers.cloudflare.com/workers/platform/limits/ 、https://developers.cloudflare.com/workers/platform/pricing/
 - D1 の上限と料金：https://developers.cloudflare.com/d1/platform/limits/ 、https://developers.cloudflare.com/d1/platform/pricing/
 - D1 の枠を超えると失敗する（2026-09-01 から）：https://developers.cloudflare.com/changelog/post/2026-09-01-d1-free-tier-limit-enforcement/
+- D1 の書き出しの間は、ほかの問い合わせを受けられない：https://developers.cloudflare.com/d1/best-practices/import-export-data/
 - D1 Time Travel：https://developers.cloudflare.com/d1/reference/time-travel/
 - R2 の料金：https://developers.cloudflare.com/r2/pricing/
 - Access をパスにかける：https://developers.cloudflare.com/workers/configuration/cloudflare-access/ 、Zero Trust の始め方：https://developers.cloudflare.com/cloudflare-one/setup/

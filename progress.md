@@ -7,7 +7,7 @@
 
 > Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。STEP-016 を先にマージする）。文書だけで、コードと本番は変えていない。
 
-- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A7_summary.md`、`README.md`、`feature_list.json`、`progress.md`
+- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A8_summary.md`、`review_feedback/STEP-018_A1_summary.md`、`README.md`、`docs/inflow-setup.md`、`docs/cutover-guide.md`（解約後のトークンの再発行の順番）、`feature_list.json`、`progress.md`
 - **C4（切り戻しの 3 か所の一致）**: `docs/webhook-failover.md`・`docs/cutover-guide.md` の 5・管理画面の設定ページの順番は STEP-016 でそろえた。管理画面に出るのは次の deploy のあと
 - **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
 - **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
@@ -31,7 +31,7 @@
 - **範囲（自分の解釈で決めたもの）**: 「入会完了」を押してから、そのメッセージが送られるまでの間に、本人が申込の QR・キーワードを送ったときだけ。申込フォームは始めず、いつもの受付の返信（「確認してから順次返信いたします」）をして、「未返信」とスタッフへの通知に「［入会の処理待ち］メンバー登録申込（…）」と出す。同じ店舗の申込でも同じ。入会完了が送られたあとの申込は、今までどおり
 - **変更ファイル**: `src/engine.js`、`test/engine.test.js`、`docs/cutover-guide.md`、記録（`feature_list.json`・この文書・`review_feedback/STEP-017_A3_summary.md`）
 - **確認**: `npm test` 149 件 PASS（Linux、Node 22）。本番 D1・LINE・Windows は NOT RUN
-- **PR 33 のマージ**: `6f0c610` を `8aa7a7d` でマージ（Codex STEP-017-A3 PASS、3/10、パッチ SHA-256 `1d552aec7d3473355fb8e570347d0d44de9baf34c626b1836d1c987bffaf261d`）。本番への反映はまだ
+- **PR 33 のマージ**: `6f0c610` を `8aa7a7d` でマージ（Codex STEP-017-A3 PASS、3/10、パッチ SHA-256 `1d552aec7d3473355fb8e570347d0d44de9baf34c626b1836d1c987bffaf261d`）。本番への反映は、OPS-003 の記録を見る（2026-12-29 17:26）
 
 - **Codex 呼び出し**: STEP-018-A1（1/10、`88cd6a2`、パッチ SHA-256 `6be65da8f63fd5d42c5ec3a5c6edc678da1ecb76368bf959bcc486068201ed5b`）**PASS**（P0 0・P1 0・P2 4）。PR 34 は `6e1b2a9` でマージ。3 件は切替のあとに直し（`docs/roadmap-post-cutover.md`）、1 件は事実とちがう。要約は `review_feedback/STEP-018_A1_summary.md`
 

@@ -77,6 +77,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
+   # 切替（1/6）のあとは、--file を使わない（docs/cloudflare-operations.md の 4）
    npx wrangler d1 execute anchorage-line-crm --remote --file=richmenus.sql
    ```
 5. LINE Developers（**テスト用のチャネル**。本番は 2027-01-06 の朝まで変えない）の Webhook URL を `https://step.anchorage.asia/webhook` にして「Webhookの利用」をオン
