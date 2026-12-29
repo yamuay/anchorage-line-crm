@@ -49,7 +49,7 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
   if (!Number.isSafeInteger(run)) throw new Error('切替の番号が正しくありません');
   const sql = (l) => (l.length ? `held(user_id,scenario,step,next_at) AS (VALUES\n${l.map((h) => `('${h.user_id}','${h.scenario}',${h.step},${h.next_at})`).join(',\n')})` : 'held(user_id,scenario,step,next_at) AS (SELECT NULL,NULL,NULL,NULL WHERE 0)');
   const HELD = sql(held);
-  // CRM が先に動かした人（Webhook を変えたあとの友だち追加・ボタン・管理画面の操作）。この人は書きかえず、保留も足さず、check-last.sql に出す
+  // CRM が先に動かした人（Webhook を変えたあとの友だち追加・ボタン・管理画面の操作。店舗・会員・メニュー・タグを変えると users.updated_at が変わる）。この人は書きかえず、保留も足さず、check-last.sql に出す
   const touched = (id) => `(EXISTS (SELECT 1 FROM users u WHERE u.user_id=${id} AND u.updated_at<>${run}) OR EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=${id} AND x.created_at<>${run}))`;
   // 書き込む SQL の先頭に置く。この回の印（flags の cutover）が無い・別の回のものなら、JSON のまちがいとしてエラーで止まる
   const guard = `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover' AND value='${run}') THEN '{}' ELSE 'この回の切替ではありません' END) AS 確認;\n`;
@@ -59,7 +59,7 @@ SELECT h.user_id, h.scenario, h.step, h.next_at, 'held', ${run} FROM held h
 WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)
   AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario)
   AND NOT ${touched('h.user_id')};\n`;
-  // 予定の保留が、どうなったか。4 つの数の合計が「保留の予定」になる。「理由の分からないもの」が 0 でなければ進まない
+  // 予定の保留が、どうなったか。「入った」から「理由の分からないもの」までの合計が「保留の予定」になる。「理由の分からないもの」「位置がちがうもの」が 0 でなければ進まない
   const into = 'EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario AND e.created_at=' + run + ')', sendable = 'EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)';
   const counts = `EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop') AS 停止中,
   EXISTS (SELECT 1 FROM flags WHERE name='cutover' AND value='${run}') AS この回の印,
@@ -67,7 +67,8 @@ WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)
   (SELECT COUNT(*) FROM held h WHERE ${into}) AS 入った,
   (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND NOT ${sendable}) AS ブロック中か未登録,
   (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND ${sendable} AND ${touched('h.user_id')}) AS CRMが先に動かした人の分,
-  (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND ${sendable} AND NOT ${touched('h.user_id')}) AS 理由の分からないもの`;
+  (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND ${sendable} AND NOT ${touched('h.user_id')}) AS 理由の分からないもの,
+  (SELECT COUNT(*) FROM held h WHERE NOT ${touched('h.user_id')} AND EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario AND e.created_at=${run} AND e.status IN ('held','active') AND (e.step<>h.step OR e.next_at<>h.next_at))) AS 位置がちがうもの`;
   // 切り戻しの一覧の始めの位置。1 回目の保留を残した人もいるので、両方のうち手前の位置を使う（もれるより、余分に出る方に倒す）
   const start = new Map();
   for (const h of [...(first?.held || []), ...held]) { const k = `${h.user_id} ${h.scenario}`; if (!start.has(k) || start.get(k).step > h.step) start.set(k, h); }
@@ -111,7 +112,11 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
     const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
     return { ...base, more, gone, files: {
       'last-users.sql': [
-        guard, ...toSql({ users: more, tags: [], messages: [] }, run),
+        guard,
+        // 流せるのは、最後の差分のうち最初に流した 1 つだけ（同じファイルは何度でもよい）。配信を始めたあとも止める
+        `INSERT OR IGNORE INTO flags (name,value) VALUES ('cutover_last','${now}');\n`,
+        `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover_last' AND value='${now}') AND NOT EXISTS (SELECT 1 FROM enrollments WHERE status='active' AND created_at=${run}) THEN '{}' ELSE '別の最後の差分を流したか、もう始めています' END) AS 確認;\n`,
+        ...toSql({ users: more, tags: [], messages: [] }, run),
         ...more.flatMap((u) => { const id = `'${u.user_id}'`, mine = `NOT ${touched(id)}`; return [
           ...JSON.parse(first.state[u.user_id] || '[0,0,0,[]]')[3].filter((x) => !tagsOf.get(u.user_id)?.has(x)).map((x) => `DELETE FROM user_tags WHERE user_id=${id} AND tag=${str(x)} AND ${mine};\n`),
           ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),

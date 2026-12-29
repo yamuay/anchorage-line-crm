@@ -8,7 +8,7 @@
 > Ryota 2026-12-29 の依頼のフェーズ B（B1〜B7）と、README の「プロライン解約ゲート」。ブランチ `step-016-cutover-blockers`（DOC-001 の上に作った。DOC-001 を先にマージする）。
 
 - **変更ファイル（文書）**: `docs/deploy-step-014.md`（B1、新規。反映ずみの記録と止め方）、`docs/cutover-guide.md`（B2・B6 と監査の G1〜G6）、`docs/cutover-rehearsal.md`（B3、新規）、`docs/acceptance-test-line.md`（B4、新規）、`docs/legacy-line-urls.md`（B5、新規）、`docs/webhook-failover.md`、`README.md`、`feature_list.json`
-- **変更ファイル（コード）**: `src/stop.js`（新規。「配信をすべて止める」のスイッチ）、`src/engine.js`・`src/broadcast.js`・`src/rules.js`（送る直前の SQL でスイッチを確かめる）、`src/extra-pages.js`（停止のボタンと、切り戻しの案内）、`scripts/lib/cutover.mjs`・`scripts/cutover.mjs`（`stop.sql`、`--since`、停止後に動きがあった人の一覧）、`scripts/lib/proline.mjs`・`scripts/import-proline.mjs`（`--after` のくり返し、同じ秒の履歴の見分け）、`scripts/check-import.mjs`（新規。取り込みの照合）、`scripts/d1-check.mjs`（新規。確認の SQL の結果を出す）、`scripts/link-menus.mjs`（CRM の今のメニューを使う）、`scripts/export-proline.browser.js`（新規。プロラインの書き出し）、`test/cutover-routes.test.js`（B7、新規 16 件）
+- **変更ファイル（コード）**: `src/stop.js`（新規。「配信をすべて止める」のスイッチ）、`src/engine.js`・`src/broadcast.js`・`src/rules.js`（送る直前の SQL でスイッチを確かめる。`src/engine.js` は、タグの変更でも更新時刻を変える）、`src/extra-pages.js`（停止のボタンと、切り戻しの案内）、`scripts/lib/cutover.mjs`・`scripts/cutover.mjs`（`stop.sql`、`--since`、停止後に動きがあった人の一覧）、`scripts/lib/proline.mjs`・`scripts/import-proline.mjs`（`--after` のくり返し、同じ秒の履歴の見分け）、`scripts/check-import.mjs`（新規。取り込みの照合）、`scripts/d1-check.mjs`（新規。確認の SQL の結果を出す）、`scripts/link-menus.mjs`（CRM の今のメニューを使う。切り戻しで全員を元に戻す）、`scripts/setup-richmenus.mjs`（`--out`）、`scripts/export-proline.browser.js`（新規。プロラインの書き出し）、`test/cutover-routes.test.js`（B7、新規 16 件）
 - **データベースの変更は無い**（`flags` は migration 0012 で作成ずみ。行が無ければ「動いています」）。**ただし、スイッチを使うには切替の前に `npm run deploy` が要る**（Ryota の許可のあと）。`docs/cutover-guide.md` の「始めてよい条件」に足した
 - **切り戻しの順番を変えた**: 止める → Webhook を戻す → 停止中と結果待ち 0 人を確かめる → メニュー → プロラインを「稼働中」に戻す（最後）。前の文書は、CRM を止める手順が抜けていて、二重に届くおそれがあった
 - **Codex 呼び出し**: DOC-001-A3（3/10、`66c5e7a`）PASS、PR 30 は `552b990` でマージ。STEP-016-A1（1/10、`c00a006`、パッチ SHA-256 `e6c56994d1dba29043a78b974ce4a8d008a0a4ca0fdd944c4af39e6f86980942`）FAIL（P0 2・P1 6・P2 2）。10 件とも対応した。要約は `review_feedback/STEP-016_A1_summary.md`
@@ -20,10 +20,11 @@
 - **Codex 呼び出し**: STEP-016-A4（4/10、`ca0370d`、パッチ SHA-256 `01a3744deffe0d87027138b7f3d8b362cea1f3d53fb3cb21b56c8eb038874281`）FAIL（P0 0・P1 7・P2 2）。要約と対応は `review_feedback/STEP-016_A4_summary.md`
 - **Codex 呼び出し**: STEP-016-A5（5/10、`e18f505`、パッチ SHA-256 `ce8c67810230ef316b57a31d215be84f1827c931c8beb6e8fc7ba73506b40714`）FAIL（P0 0・P1 6・P2 2）。要約と対応は `review_feedback/STEP-016_A5_summary.md`
 - **Codex 呼び出し**: STEP-016-A6（6/10、`71473f6`、パッチ SHA-256 `2a1d4a9fad1facabafc4ec0605743cf1ca37ea5468549740756b6743dce9ce5f`）FAIL（P0 0・P1 6・P2 3）。要約と対応は `review_feedback/STEP-016_A6_summary.md`
+- **Codex 呼び出し**: STEP-016-A7（7/10、`fe609ee`、パッチ SHA-256 `0f014af72c7884b66b15d762b64feec875d21354f9e622543d40da1c555b727e`）FAIL（P0 0・P1 4・P2 2）。要約と対応は `review_feedback/STEP-016_A7_summary.md`
 - **最後の差分の考え方を変えた**: 保留は、2 回目の書き出しの内容で入れ直す。CRM が先に動かした人と、2 回目の書き出しにいない人は自動で直さず、一覧に出して 1 人ずつ決める
 - **`--again`（もう一度の切替）を外した**: この PR の途中で Claude が足したもの。1/6 には使わず、直すたびに漏れが見つかるため。もう一度切り替えるときは、その時に手順を作り、Ryota の許可まで配信を始めない
-- **PASS**: `npm test` 132 件（Linux、Node 22、A6 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES、WITH RECURSIVE、5 つの UNION）が動くこと（お客様の表を読まない SELECT 2 回）。A6 の修正で足した書き方（確認の SQL 2 つと、別の回を止めるエラー）も、存在しない ID だけを使う SELECT 3 回で動いた。書き込む SQL は本番で動かしていない
-- **NOT RUN**: A6 の修正の Codex レビュー（A7）、`scripts/d1-check.mjs` を本番 D1 につないで動かすこと、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
+- **PASS**: `npm test` 133 件（Linux、Node 22、A7 の修正のあと）。本番の D1 で、一覧の SQL に使う書き方（複数行の VALUES、WITH RECURSIVE、5 つの UNION）が動くこと（お客様の表を読まない SELECT 2 回）。A6 の修正で足した書き方（確認の SQL 2 つと、別の回を止めるエラー）も、存在しない ID だけを使う SELECT 3 回で動いた。書き込む SQL は本番で動かしていない
+- **NOT RUN**: A7 の修正の Codex レビュー（A8）、メニューの切り替え・切り戻しを本番の LINE で動かすこと、`scripts/d1-check.mjs` を本番 D1 につないで動かすこと、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、本番への反映、定期実行を消す止め方
 - **自分の解釈で決めたこと**: (1) 停止中も、1 人あてに予約した返信・お客様への自動返信・スタッフの返信は止めない (2) 止めても位置と予約の時刻は残す (3) 書き出しは、合わないときに保存を止める側に倒す
 - **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) この版を本番に反映してよいか
 

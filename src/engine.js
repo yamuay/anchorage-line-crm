@@ -113,6 +113,8 @@ export class Engine {
     const res = await this.db.batch([
       ...(a.tagsAdd || []).map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
       ...(a.tagsRemove || []).map((tag) => this.db.prepare('DELETE FROM user_tags WHERE user_id=? AND tag=?').bind(userId, tag)),
+      // タグだけの変更も、切替の最後の差分（scripts/lib/cutover.mjs）で「CRM が先に動かした人」と分かるようにする
+      ...(added.length || a.tagsRemove?.length ? [this.db.prepare('UPDATE users SET updated_at=? WHERE user_id=?').bind(this.now(), userId)] : []),
     ]);
     const f = {};
     if (a.setStore) f.store = a.setStore;

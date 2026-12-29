@@ -39,6 +39,9 @@ test('タグが付いたらメッセージを送る。新しく付いたとき�
   await engine.applyActions('U1', { tagsAdd: ['VIP'] });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].m[0].text, '山田さん、ようこそ');
+  // タグだけの変更でも、更新の時刻が変わる（切替の最後の差分が「CRM が先に動かした人」を見分けるのに使う）
+  await env.DB.prepare('UPDATE users SET updated_at=1').run(); await engine.applyActions('U1', { tagsRemove: ['VIP'] });
+  assert.notEqual((await env.DB.prepare('SELECT updated_at FROM users').first()).updated_at, 1);
 });
 
 test('タグ→タグの輪は上限で止まる', async () => {

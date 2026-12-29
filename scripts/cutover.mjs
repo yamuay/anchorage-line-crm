@@ -3,7 +3,7 @@
 //   node scripts/cutover.mjs <書き出し.json> --until "2027-01-06 09:00" --match <match.json> --scenarios <scenarios.json> [--menus <menus.json>] [--out import-data/cutover]
 //     --until  プロラインの配信を止めた日時（日本時間）。これ以降の予定だけをCRMで再開する
 //     --scenarios  画面で編集したシナリオ。直前に次で書き出す（編集後の位置から再開するために必要）
-//       npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios.json
+//       node scripts/d1-check.mjs --save import-data/scenarios.json "SELECT id,data,enabled,rev FROM scenarios"
 //     --menus  link-menus.mjs --read の結果。お客様に今表示されているメニューを引き継ぐ
 // できるファイル（この順に流す）:
 //   1-clear-test.sql  テスト用のデータを消す（取り込んだプロラインの履歴とリッチメニューの登録は残す）

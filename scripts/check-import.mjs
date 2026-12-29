@@ -1,5 +1,5 @@
 // 増えた履歴の取り込みが、作ったファイルのとおりに全部終わったかを確かめる（通信も書き込みもしない。件数だけを出す）
-//   npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT key,n,status,inserted FROM import_chunks" > import-data/import-rows.json
+//   node scripts/d1-check.mjs --save import-data/import-rows.json "SELECT key,n,status,inserted FROM import_chunks"
 //   node scripts/check-import.mjs import-data/import-rows.json import-data/chunks import-data/chunks-0105 import-data/chunks-0106
 // 引数には、これまでに取り込んだフォルダを全部並べる。1つでも合わなければ終了コード 1
 import { readFileSync } from 'node:fs';

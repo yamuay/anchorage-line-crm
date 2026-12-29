@@ -40,7 +40,7 @@ node scripts/link-menus.mjs --read <トークン> --out import-data/menus-rehear
 node scripts/fetch-followers.mjs <書き出し> <トークン> import-data/followers-rehearsal
 
 # 画面で編集したシナリオ（本番 D1 の読み取り。許可のあと）
-npx wrangler d1 execute anchorage-line-crm --remote --json --command "SELECT id,data,enabled,rev FROM scenarios" > import-data/scenarios-rehearsal.json
+node scripts/d1-check.mjs --save import-data/scenarios-rehearsal.json "SELECT id,data,enabled,rev FROM scenarios"
 
 # 友だち・タグ・再開する人の SQL（書き込みなし）
 node scripts/cutover.mjs <書き出し> --until "<止めた時刻>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
