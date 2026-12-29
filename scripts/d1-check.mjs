@@ -17,7 +17,7 @@ if (save) rmSync(save, { force: true });
 if (save && !SAVES.includes(args[2])) die('--save で書き出せるのは、手順書にある 3 つの SQL だけです');
 const text = save ? args[2] : readFileSync(file, 'utf8'), sql = readOnly(text);
 if (sql === '' && basename(file || '') === 'check-last.sql' && text.includes('確かめる人はいません')) { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
-if (!sql) die('読むだけの SQL ではないため、動かしません（4-start.sql などは wrangler の --file で流す）');
+if (!sql) die('読むだけの SQL ではないため、動かしません（last-users.sql と 4-start.sql は d1-apply.mjs で流す）');
 let rows;
 try {
   const out = execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'anchorage-line-crm', '--remote', '--json', '--command', sql], { encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'inherit'] });
