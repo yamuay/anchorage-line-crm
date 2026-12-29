@@ -111,6 +111,14 @@ test('配信の停止: 確かめた直後に止めても、次の人を送り始
   }
 });
 
+test('一斉配信: 別の回が先に「完了」にしても、送れずに待ちへ戻した人が残っていれば「一時停止」になる', async () => {
+  const e = env(), run = seed(e, Date.now()), real = globalThis.fetch; run('DELETE FROM broadcasts WHERE id<>2'); run('DELETE FROM enrollments');
+  globalThis.fetch = async () => { run("UPDATE broadcasts SET status='done' WHERE id=2"); return new Response('{}', { status: 429 }); };
+  try { await worker.scheduled({}, e, ctx); await settle(); } finally { globalThis.fetch = real; }
+  assert.equal((await e.DB.prepare('SELECT status FROM broadcasts').first()).status, 'paused');
+  assert.equal((await e.DB.prepare('SELECT status FROM broadcast_recipients').first()).status, 0);
+});
+
 test('もう一度の切替: お客様のデータを消さず、前の回の続きは取り消して、新しい位置だけを始める。動いている間は何もしない', async () => {
   const U1 = id(1), e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-09T09:00:00+09:00'), now = until + 3600e3;
   const d = { contacts: [{ id: 'a', displayName: 'A', is_follow: true, profile_url: `https://x/image_${U1}.png`, tags: [] }], rooms: { a: [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/08 18:01:00' }, { message_type: 'text', content: '質問', reply_to: 1, created_at: '2027/01/09 10:00:00' }] } };
@@ -120,7 +128,7 @@ test('もう一度の切替: お客様のデータを消さず、前の回の続
   run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U1}','44',1,1,'active',1),('${U1}','21',1,1,'held',1)`);
   const rows = async () => (await e.DB.prepare('SELECT scenario,step,status FROM enrollments ORDER BY id').all()).results.map((r) => Object.values(r).join());
   run(f['1-again.sql']); assert.deepEqual(await rows(), ['44,1,active', '21,1,held']);
-  run(f['stop.sql']); for (let i = 0; i < 2; i++) { if (!i) run(f['1-again.sql']); run(f['3-held.sql']); }
+  run(f['stop.sql']); for (let i = 0; i < 2; i++) { run(f['1-again.sql']); run(f['3-held.sql']); } // 最初から流し直しても同じ
   assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,held']);
   run(f['4-start.sql']); run(f['3-held.sql']); assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,active']);
 });
@@ -174,6 +182,8 @@ test('書き出し: 欠けたまま終わったとみなさない（同じペー
     (p) => page(three, Math.min(p, 2), { current_page: p }), // 途中から同じページが返る
     (p) => page(three, p, { total: 5 }), // 総件数に足りない
     (p) => (p === 2 ? page([], 1, { last_page: 3, total: 3, current_page: 2 }) : page(three, p)), // 途中のページが空
+    (p) => page(three, 1, { total: undefined, current_page: undefined }), // 最後のページは3なのに、いつも1ページ目が返る
+    (p) => Response.json({ data: p <= 3 ? [three[p - 1]] : [] }), // ページの情報が無いのに、2ページ以上ある
     (p) => Response.json({ data: p === 3 ? [three[1]] : p < 3 ? [three[p - 1]] : [] }), // 総件数が無く、2ページ目より後で反復
   ]) assert.match((await issues(rooms(f)))[0], /履歴を読めていない人が 3 人/);
   assert.match((await issues(rooms(() => Response.json({ data: [] }))))[0], /履歴が 0 件/);
@@ -187,14 +197,16 @@ test('書き出し: 欠けたまま終わったとみなさない（同じペー
   }, async (x) => { const r = await x.run(); assert.deepEqual(r.問題, []); assert.equal(r.件数.友だち, 4); assert.ok(x.state.rooms.c4.length); });
 });
 
-test('増えた履歴: 同じ秒に後から増え、並びも変わっていても、増えた1件だけを新しい番号で入れる。見分けられなければ数える', () => {
+test('増えた履歴: 同じ秒に後から増え、並びも変わっていても、増えた1件だけを新しい番号で入れる。前の分が見つからなければ数える', () => {
   const row = (body, n, o = {}) => ({ user_id: 'U1', direction: 'in', kind: 'text', body, media_url: null, at: 1000, ext_id: `proline:c:1000:${n}`, ...o }), prev = (l) => l.map((m) => IMPORT_COLS.map((k) => m[k]));
   const old = [row('あ', 0), row('い', 1)];
   const r = freshMessages([row('新', 0), row('い', 1), row('あ', 2), row('別の秒', 0, { ext_id: 'proline:c:2000:0' })], prev(old));
-  assert.deepEqual(r.fresh.map((m) => [m.body, m.ext_id]), [['新', 'proline:c:1000:2'], ['別の秒', 'proline:c:2000:0']]); assert.equal(r.unclear, 0);
-  assert.deepEqual(freshMessages([row('い', 0), row('あ', 1)], prev(old)), { fresh: [], unclear: 0 }); // 並びだけが変わった
+  assert.deepEqual(r.fresh.map((m) => [m.body, m.ext_id]), [['新', 'proline:c:1000:2'], ['別の秒', 'proline:c:2000:0']]); assert.equal(r.lost, 0);
+  assert.deepEqual(freshMessages([row('い', 0), row('あ', 1)], prev(old)), { fresh: [], lost: 0 }); // 並びだけが変わった
   assert.deepEqual(freshMessages([row('あ', 0), row('あ', 1), row('い', 2)], prev(old)).fresh.map((m) => m.ext_id), ['proline:c:1000:2']); // 同じ文がもう1件
-  assert.deepEqual(freshMessages([row('x', 0), row('y', 1), row('z', 2)], prev(old)), { fresh: [], unclear: 1 });
+  const swap = freshMessages([row('あ', 0), row('新', 1)], prev(old)); assert.deepEqual([swap.fresh.map((m) => m.body), swap.lost], [['新'], 1]); // 件数が同じでも、入れ替わりに気づく
+  assert.equal(freshMessages([], prev(old)).lost, 2); // 書き出しの欠け
+  const card = (body) => row(body, 0, { kind: 'template' }); assert.deepEqual(freshMessages([card('中身あり')], prev([card('補足なし')])), { fresh: [], lost: 0 });
 });
 
 test('取り込みの照合: 未登録・余分・待ち・失敗・件数ちがいを分けて数え、全部そろったときだけ完了にする', () => {
@@ -208,7 +220,7 @@ test('取り込みの照合: 未登録・余分・待ち・失敗・件数ちが
   try {
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify([{ key: 'a', n: 2 }, { key: 'b', n: 3 }]));
     assert.deepEqual([check([a, b])[0], check([a, b])[1].判定], [0, '完了']);
-    for (const [rows, k] of [[[a], '登録されていないファイル'], [[a, b, { ...a, key: 'c' }], '予定にないファイル'], [[a, { ...b, n: 4 }], '件数の登録がちがうファイル'], [[a, { ...b, status: 'pending', inserted: null }], '待ち'],
+    for (const [rows, k] of [[[a], '登録されていないファイル'], [[a, b, { ...a, key: 'c' }], '予定にないファイル'], [[a, { ...b, n: 4 }], '件数の登録がちがうファイル'], [[a, { ...b, status: 'pending', inserted: null }], '待ち'], [[a, b, b], '同じ名前が重なっているファイル'], [[a, { ...b, status: 'x' }], '知らない状態'],
       [[a, { ...b, status: 'error', inserted: null }], '失敗'], [[a, { ...b, inserted: null }], '入った件数の記録がないファイル'], [[a, { ...b, inserted: 1 }], '入った件数が予定とちがうファイル']]) {
       const [status, out] = check(rows); assert.equal(status, 1, k); assert.equal(out[k], 1, k);
     }

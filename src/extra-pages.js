@@ -51,7 +51,7 @@ const failover = (st, S) => `<h3 id="failover">配信の停止と、Webhookの�
   <li>この画面を開き直し、「停止中」のままで、「送信の結果を待っている人」が 0 人になったことを確かめる（止める直前に送り始めたものは取り消せません）。1人あての予約返信は止まらないので、いらないものは友だちの画面で取り消す</li>
   <li>自分のLINEから本番アカウントに「こんにちは」を1通送り、プロラインの自動返信が届くことを確認</li>
   <li>担当のClaudeに、リッチメニューを元に戻すことと、アンカレ・ステップから送り終えた分の一覧を頼む</li>
-  <li>最後に、プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li></ol>
+  <li>最後に、止めてから15分以上たってから（止めた瞬間に動いていた送信が終わるのを待つため）、プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li></ol>
   <p class="small">この画面が開かないときの止め方と詳しい手順：<a href="https://github.com/yamuay/anchorage-line-crm/blob/main/docs/webhook-failover.md" target="_blank" rel="noopener">docs/webhook-failover.md（GitHub）</a></p></div>`;
 
 export async function settingsPage(engine, { flash, issued } = {}, { q = '', pick = '' } = {}) {

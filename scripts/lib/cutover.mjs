@@ -33,20 +33,23 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
       if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
     }
   }
+  const at = (m) => parseJst(m.created_at) ?? parseJst(m.sended_at); // 取り込み（convertMessage）と同じ決め方
   // プロラインを止めたあとに動きがあった人。再開位置の計算には入らないので、配信を始める前に1人ずつ確かめる
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
-    const room = (data.rooms?.[c.id] || []).filter((m) => parseJst(m.created_at) > until), first = (data.rooms?.[c.id] || []).every((m) => !(parseJst(m.created_at) <= until));
+    const room = (data.rooms?.[c.id] || []).filter((m) => at(m) > until), first = (data.rooms?.[c.id] || []).every((m) => !(at(m) != null && at(m) <= until));
     return room.length ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
   });
   const t = Number(until);
+  for (const h of held) if (!/^U[0-9a-f]{32}$/.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');
   const rows = held.map((h) => `('${h.user_id}','${h.scenario}',${h.step},${h.next_at})`);
   const files = {
     // 一度戻してから、もう一度切り替えるとき。お客様のデータは消さず、前の回の続きだけを取り消す。
-    // 動いているときに誤って流しても何も起きないよう、「配信をすべて止める」の間だけ効く
+    // 動いているときに誤って流しても何も起きないよう、「配信をすべて止める」の間だけ効く。
+    // 流し直しても、この回に入れた保留（created_at が now）は消さない
     ...(again ? { '1-again.sql': [
-      "UPDATE enrollments SET status='cancelled' WHERE status IN ('active','held') AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');",
-      "UPDATE broadcasts SET status='paused' WHERE status='sending' AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');",
-      "UPDATE broadcasts SET status='draft', send_at=NULL, nonce=NULL, track=NULL, total=0 WHERE status='scheduled' AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');",
+      `UPDATE enrollments SET status='cancelled' WHERE status IN ('active','held') AND created_at<${now} AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');`,
+      `UPDATE broadcasts SET status='paused' WHERE status='sending' AND created_at<${now} AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');`,
+      `UPDATE broadcasts SET status='draft', send_at=NULL, nonce=NULL, track=NULL, total=0 WHERE status='scheduled' AND created_at<${now} AND EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop');`,
     ].join('\n') + '\n' } : { '1-clear-test.sql': [
       // 切替後に誤って流しても新しいデータが消えないよう、配信停止より前のものだけを対象にする
       `DELETE FROM user_tags WHERE user_id IN (SELECT user_id FROM users WHERE updated_at<${t});`,

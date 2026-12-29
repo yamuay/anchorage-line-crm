@@ -36,20 +36,23 @@
       await new Promise((s) => setTimeout(s, (globalThis.__exportWait ?? 1000) * 2 ** i));
     }
   }
-  const once = async (path) => {
+  const once = async (path, room) => {
     const all = []; let before = null, total;
     const moved = () => Object.assign(new Error('読んでいる間に件数が変わりました'), { again: true });
     for (let p = 1; p <= MAX_PAGES; p++) {
       const g = await get(`${path}?page=${p}`), l = g.list;
       // メッセージの id は取得のたびに変わるので、比べるときは使わない
       const sign = JSON.stringify(l.map((x) => [x.created_at ?? null, x.content ?? null, x.profile_url ?? null, x.displayName ?? null]));
-      const whole = p === 2 && l.length && sign === before; // ページ番号を見ずに、いつも全件を返す画面（12/19 の履歴がそうだった）
+      // ページ番号を見ずに、いつも全件を返す画面（12/19 の履歴がそうだった）。最後のページ番号があるときは、そちらに従う。
+      // 総件数も無いときは、ここでは全件と確かめられない。import-proline.mjs が、前に取り込んだ履歴が全部あるかを確かめる
+      const whole = room && p === 2 && l.length && sign === before && g.last == null;
       if (g.total != null) {
         total ??= g.total;
         if (g.total !== total) throw moved();
       }
       if (whole && (total == null || total === all.length)) return all;
       if (l.length && sign === before) throw new Error(`${p} ページ目が前のページと同じです。最後まで読めたか分かりません`);
+      if (room && p > 1 && l.length && g.last == null && g.total == null) throw new Error('ページの情報が無いのに、履歴が 2 ページ以上あります');
       if (g.page != null && g.page !== p && l.length) throw new Error(`${p} ページ目を頼んだのに ${g.page} ページ目が返りました`);
       before = sign; all.push(...l);
       if (g.last != null ? p >= g.last : !l.length) {
@@ -61,8 +64,8 @@
     throw new Error('ページが多すぎます');
   };
   // 最後のページまで読む。総件数・ページ番号と合わない、途中で件数が変わった、というときは初めから読み直し、合わないままなら失敗にする
-  async function pages(path) {
-    for (let i = 1; ; i++) try { return await once(path); } catch (e) { if (!e.again || i >= 3) throw e; }
+  async function pages(path, room = false) {
+    for (let i = 1; ; i++) try { return await once(path, room); } catch (e) { if (!e.again || i >= 3) throw e; }
   }
   const contact = (c) => ({
     id: c.id, displayName: c.displayName, displayName_edited: c.displayName_edited, is_follow: c.is_follow, profile_url: c.profile_url,
@@ -121,13 +124,14 @@
         console.log(`友だち ${state.contacts.length} 人。残り ${queue.length} 人の履歴を読みます`);
         const done = await Promise.allSettled(Array.from({ length: parallel }, async () => {
           for (let c; (c = queue.shift());) {
-            try { state.rooms[c.id] = (await pages(`/api/chat/room/${c.id}/paginate`)).map(message); } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
+            try { state.rooms[c.id] = (await pages(`/api/chat/room/${c.id}/paginate`, true)).map(message); } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
             if (++n % 100 === 0) console.log(`${n} 人まで完了`);
           }
         }));
         const bad = done.find((d) => d.status === 'rejected'); if (bad) throw bad.reason;
       };
       await read(state.contacts.filter((c) => !state.rooms[c.id]));
+      // 部屋を読んだ直後に届いた新着は、ここでは拾えない。最後の差分は、Webhook を変えて新着が止まってから fresh で読む
       // 読んでいる間に増えた・変わった友だちを、一覧の読み直しで拾う。前回と同じになるまで（3 回まで）
       for (let i = 0; i < 3 && !state.settled; i++) {
         const before = new Map(state.contacts.map((c) => [c.id, JSON.stringify(c)])), next = await list();

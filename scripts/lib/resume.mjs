@@ -28,7 +28,7 @@ for (const r of Object.values(REPLIES)) for (const s of r.start || []) stop(s, (
 export function resumePoints(room, until) {
   const sent = [], keywords = [];
   for (const m of room) {
-    const at = parseJst(m.created_at);
+    const at = parseJst(m.created_at) ?? parseJst(m.sended_at);
     if (at == null || at > until) continue;
     const s = STEP_OF.get(m.message_template_id);
     if (s) sent.push({ at, scenario: s[0], index: s[1] });

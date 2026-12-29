@@ -165,33 +165,28 @@ export function* chunks(messages, { max = 500, bytes = 400_000 } = {}) {
 }
 
 // 前に取り込んだ履歴（IMPORT_COLS の順の配列）に無いものだけを選ぶ。
-// 識別キーの末尾は「同じ秒の中の何番目か」なので、その秒に後から増え、並びも変わっていると、番号だけでは別の履歴を取りちがえる。
-// 件数が増えた秒は、向き・種類・本文で前の分と組にし、残ったものに新しい番号を付ける。組にできなければ unclear に数える
+// 識別キーの末尾は「同じ秒の中の何番目か」なので、番号だけでは、後から増えた・並びが変わった履歴を取りちがえる。
+// 秒ごとに中身で前の分と組にし、残ったものに新しい番号を付ける。前の分にあって今回に無いものは lost に数える
+// （書き出しが欠けている・消された・書き換わったときに出る。0 でなければ、確かめるまで進まない）
 export function freshMessages(messages, prevRows) {
   const second = (id) => id.slice(0, id.lastIndexOf(':')), nth = (id) => Number(id.slice(id.lastIndexOf(':') + 1));
-  const same = (direction, kind, body) => JSON.stringify([direction, kind, body ?? null]);
-  const at = Object.fromEntries(IMPORT_COLS.map((c, i) => [c, i])), prev = new Map(), now = new Map();
-  const seen = new Set();
-  for (const r of prevRows) {
-    const id = r[at.ext_id], k = second(id);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (!prev.has(k)) prev.set(k, []);
-    prev.get(k).push({ id, sig: same(r[at.direction], r[at.kind], r[at.body]) });
-  }
-  for (const m of messages) { const k = second(m.ext_id); if (!now.has(k)) now.set(k, []); now.get(k).push(m); }
-  const fresh = []; let unclear = 0;
+  // リッチ画像やカードの本文は、書き出し方で変わる（12/19 は中身の補足を別に取った）ので、種類だけを比べる
+  const sig = (m) => JSON.stringify([m.direction, m.kind, m.kind === 'text' ? m.body ?? null : ['image', 'video'].includes(m.kind) ? m.media_url ?? null : null]);
+  const group = (list) => { const g = new Map(); for (const m of list) { const k = second(m.ext_id); if (!g.has(k)) g.set(k, []); g.get(k).push(m); } return g; };
+  const prev = group(new Map(prevRows.map((r) => [r[IMPORT_COLS.indexOf('ext_id')], r])).values().map((r) => Object.fromEntries(IMPORT_COLS.map((c, i) => [c, r[i]]))));
+  const now = group(messages), fresh = [];
+  let lost = 0;
+  for (const [k, old] of prev) if (!now.has(k)) lost += old.length;
   for (const [k, list] of now) {
     const old = prev.get(k);
     if (!old) { fresh.push(...list); continue; }
-    if (list.length <= old.length) continue; // その秒には増えていない
-    const left = old.map((o) => o.sig);
-    const rest = list.filter((m) => { const i = left.indexOf(same(m.direction, m.kind, m.body)); if (i < 0) return true; left.splice(i, 1); return false; });
-    if (left.length) { unclear++; continue; }
-    let next = Math.max(...old.map((o) => nth(o.id)));
+    const left = old.map(sig);
+    const rest = list.filter((m) => { const i = left.indexOf(sig(m)); if (i < 0) return true; left.splice(i, 1); return false; });
+    lost += left.length;
+    let next = Math.max(...old.map((o) => nth(o.ext_id)));
     for (const m of rest) fresh.push({ ...m, ext_id: `${k}:${++next}` });
   }
-  return { fresh, unclear };
+  return { fresh, lost };
 }
 
 // 名前での照合。両側で1人ずつだけのときに限って結び付ける
