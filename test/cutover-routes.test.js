@@ -186,11 +186,11 @@ test('切り戻しの一覧: 送信済みと、進めたのに記録が無い・
   const f = buildCutover(d, convertAll(d), { until, now }).files, t = now + 9e6; for (const k of ['1-clear-test.sql', '2-users.sql', '3-held.sql']) run(f[k]);
   run("UPDATE enrollments SET status='active'");
   const list = async () => (await e.DB.prepare(f['tried.sql']).all()).results.map((r) => Object.values(r).join()).sort();
-  assert.deepEqual(await list(), ['0,,,']);
+  assert.deepEqual(await list(), ['0,,,,']);
   run(`UPDATE enrollments SET step=4 WHERE user_id<>'${U[2]}'`);
   run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U[0]}','sent','44#3',${t}),('${U[0]}','sent','44#4',${t}),('${U[1]}','sent','44#4',${t}),('${U[2]}','error','33#1: timeout',${t}),('${U[2]}','sent','44#1',1)`);
   run(`INSERT INTO broadcasts (id,status,title,bubbles,target,created_at,updated_at) VALUES (9,'done','x','[]','all',1,${t})`); run(`INSERT INTO broadcast_recipients (broadcast_id,user_id,status) VALUES (9,'${U[0]}',3),(9,'${U[1]}',2)`);
-  assert.deepEqual(await list(), [`${U[0]},44#3,送信済み`, `${U[0]},44#4,送信済み`, `${U[1]},44#4,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].map((x) => `0,${x}`).sort());
+  assert.deepEqual(await list(), [`${U[0]},44#3,送信済み`, `${U[0]},44#4,送信済み`, `${U[1]},44#4,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].map((x) => `0,${x},`).sort());
   run(`INSERT INTO scenarios (id,rev,updated_at) VALUES ('44','x',${t})`); assert.ok((await list()).every((x) => x.startsWith('1,'))); // 編集されていれば、番号では決められない
 });
 

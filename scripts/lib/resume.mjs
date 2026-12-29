@@ -19,7 +19,7 @@ const GRACE = 30 * 60e3; // プロラインは予定より15分ほど早く送�
 // プロラインは「ちょうど7日後」に送っている（CRMの設定は7日後の22:00）。止まっているかの判定だけに使う
 const PROLINE_WAIT = { '53#0': { h: 168 } };
 // このシナリオの送信があれば、止まったと分かるシナリオ
-const STOPS = {};
+export const STOPS = {};
 const stop = (s, list) => { STOPS[s] = [...new Set([...(STOPS[s] || []), ...list])]; };
 for (const [s, sc] of Object.entries(SCENARIOS)) stop(s, sc.stopOnStart || []);
 for (const r of Object.values(REPLIES)) for (const s of r.start || []) stop(s, (r.stop || []).filter((x) => x !== s));
