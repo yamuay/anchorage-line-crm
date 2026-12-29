@@ -168,8 +168,12 @@ export async function handleAdmin(req, env, engine, line) {
       }
     } else if (req.method === 'POST') {
       if (form.op === 'notify' && (form.on === '1' || form.on === '0') && await engine.getUser(id)) { await engine.upsertUser(id, { notify: Number(form.on) }); flash = form.on === '1' ? '新着通知をオンにしました。' : '新着通知をオフにしました。'; }
-      if (form.op === 'join_done' && STORES[form.store]) { flash = await engine.enroll(id, STORES[form.store].done) ? `${STORES[form.store].name}の入会完了を登録しました。` : '入会完了のシナリオが停止中のため、登録できません。「シナリオ」の画面で有効にしてください。'; }
-      if (form.op === 'start' && Object.hasOwn(await engine.scenarios(), form.scenario || '')) flash = await engine.enroll(id, form.scenario) ? 'シナリオに登録しました。' : 'このシナリオは停止中のため、登録できません。';
+      // 切替の「保留」があると、始めても古い位置のまま残る。先に「停止」で保留を消してもらう（STEP-016 A3 指摘2）
+      const want = form.op === 'start' ? form.scenario : form.op === 'join_done' ? STORES[form.store]?.done : null;
+      const held = want && await db.prepare("SELECT id FROM enrollments WHERE user_id=? AND scenario=? AND status='held'").bind(id, want).first();
+      if (held) flash = '切替の「保留」があるため、始めていません。先に、下のシナリオの一覧で「停止」を押してから、もう一度行ってください。';
+      else if (form.op === 'join_done' && STORES[form.store]) { flash = await engine.enroll(id, STORES[form.store].done) ? `${STORES[form.store].name}の入会完了を登録しました。` : '入会完了のシナリオが停止中のため、登録できません。「シナリオ」の画面で有効にしてください。'; }
+      else if (form.op === 'start' && Object.hasOwn(await engine.scenarios(), form.scenario || '')) flash = await engine.enroll(id, form.scenario) ? 'シナリオに登録しました。' : 'このシナリオは停止中のため、登録できません。';
       if (form.op === 'stop') { await engine.stopScenario(id, form.scenario); flash = 'シナリオを止めました。'; }
       if (form.op === 'tag_add' && form.tag) { await engine.applyActions(id, { tagsAdd: [form.tag.trim()] }); flash = 'タグを付けました。'; }
       if (form.op === 'tag_remove') { await engine.applyActions(id, { tagsRemove: [form.tag] }); flash = 'タグを外しました。'; }
@@ -239,7 +243,7 @@ export async function handleAdmin(req, env, engine, line) {
         ${u.notify ? `<form method="post" action="${here}" style="display:inline"><input type="hidden" name="op" value="notify_test"><button>テスト通知を送る（1通）</button></form>` : ''}</div>`}
       <h3>シナリオ</h3><table><tr><th>シナリオ</th><th>進行</th><th>次の送信</th><th>状態</th><th></th></tr>
         ${enr.map((e) => `<tr><td>${esc(e.scenario)}: ${esc(scenarios[e.scenario]?.name || '（削除済み）')}</td><td>${e.step}/${scenarios[e.scenario]?.steps.length ?? '?'}</td><td>${e.status === 'active' ? fmt(e.next_at) : ''}</td><td>${esc(e.status)}${e.status === 'active' && scenarios[e.scenario]?.enabled === false ? '（シナリオ停止中）' : ''}</td>
-        <td>${e.status === 'active' ? `<form method="post" action="${here}"><input type="hidden" name="op" value="stop"><input type="hidden" name="scenario" value="${esc(e.scenario)}"><button class="sub">停止</button></form>` : ''}</td></tr>`).join('')}</table>
+        <td>${['active', 'held'].includes(e.status) ? `<form method="post" action="${here}"><input type="hidden" name="op" value="stop"><input type="hidden" name="scenario" value="${esc(e.scenario)}"><button class="sub">停止</button></form>` : ''}</td></tr>`).join('')}</table>
       <h3>履歴</h3><table>${ev.map((e) => `<tr><td>${fmt(e.at)}</td><td>${esc(e.kind)}</td><td>${esc(e.detail)}</td></tr>`).join('')}</table>`);
   }
 

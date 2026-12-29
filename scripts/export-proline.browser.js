@@ -12,7 +12,7 @@
   const FIELDS = ['id', 'message_type', 'content', 'file_url', 'file_prev_url', 'file_name', 'webhook_history_id', 'webhook_message_id', 'message_template_id',
     'history_id', 'reply_to', 'stamp_package_id', 'stamp_id', 'is_server_error', 'created_at', 'sended_at', 'message_object'];
   const MAX_PAGES = 2000;
-  const state = { contacts: null, rooms: {}, failed: {}, settled: false };
+  const state = { contacts: null, rooms: {}, unsure: {}, failed: {}, settled: false };
   const listOf = (j) => { for (const x of [j?.chats?.data, j?.data?.data, j?.data, j?.chats, j?.contacts?.data, j]) if (Array.isArray(x)) return x; return null; };
 
   // ページ分けの情報（総件数・今のページ・最後のページ）。無ければ undefined
@@ -44,13 +44,13 @@
       // メッセージの id は取得のたびに変わるので、比べるときは使わない
       const sign = JSON.stringify(l.map((x) => [x.created_at ?? null, x.content ?? null, x.profile_url ?? null, x.displayName ?? null]));
       // ページ番号を見ずに、いつも全件を返す画面（12/19 の履歴がそうだった）。最後のページ番号があるときは、そちらに従う。
-      // 総件数も無いときは、ここでは全件と確かめられない。import-proline.mjs が、前に取り込んだ履歴が全部あるかを確かめる
+      // 総件数も無いときは、ここでは全件と確かめられない。unsure に控え、import-proline.mjs が、前に取り込んだ履歴が全部あるかを確かめる
       const whole = room && p === 2 && l.length && sign === before && g.last == null;
       if (g.total != null) {
         total ??= g.total;
         if (g.total !== total) throw moved();
       }
-      if (whole && (total == null || total === all.length)) return all;
+      if (whole && (total == null || total === all.length)) return Object.assign(all, { unsure: total == null });
       if (l.length && sign === before) throw new Error(`${p} ページ目が前のページと同じです。最後まで読めたか分かりません`);
       if (room && p > 1 && l.length && g.last == null && g.total == null) throw new Error('ページの情報が無いのに、履歴が 2 ページ以上あります');
       if (g.page != null && g.page !== p && l.length) throw new Error(`${p} ページ目を頼んだのに ${g.page} ページ目が返りました`);
@@ -87,7 +87,7 @@
       最新の履歴: msgs.reduce((a, m) => ((m.created_at || '') > a ? m.created_at : a), ''),
     };
     const ng = [], empty = contacts.filter((c) => state.rooms[c.id] && !state.rooms[c.id].length).length;
-    result.履歴が0件の人 = empty;
+    result.履歴が0件の人 = empty; result.総件数を確かめられない部屋 = Object.keys(state.rooms).filter((id) => state.unsure[id]).length;
     if (!contacts.length) ng.push('友だちが 0 人');
     if (new Set(contacts.map((c) => c.id)).size !== contacts.length) ng.push('同じ友だちが 2 回入っている');
     if (contacts.some((c) => c.id == null || typeof c.is_follow === 'undefined')) ng.push('友だちの id か is_follow が無い');
@@ -115,7 +115,7 @@
     // fresh: true … 前に読んだものを捨てて、全員分を読み直す（切替の当日、Webhook を変えたあとの 2 回目に使う）
     async run({ parallel = 3, fresh = false } = {}) {
       const t0 = Date.now();
-      if (fresh) Object.assign(state, { contacts: null, rooms: {} });
+      if (fresh) Object.assign(state, { contacts: null, rooms: {}, unsure: {} });
       state.failed = {}; state.settled = false;
       const list = async () => (await pages('/api/chat/contact/paginate')).map(contact);
       state.contacts ??= await list();
@@ -124,7 +124,7 @@
         console.log(`友だち ${state.contacts.length} 人。残り ${queue.length} 人の履歴を読みます`);
         const done = await Promise.allSettled(Array.from({ length: parallel }, async () => {
           for (let c; (c = queue.shift());) {
-            try { state.rooms[c.id] = (await pages(`/api/chat/room/${c.id}/paginate`, true)).map(message); } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
+            try { const l = await pages(`/api/chat/room/${c.id}/paginate`, true); state.rooms[c.id] = l.map(message); state.unsure[c.id] = !!l.unsure; } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
             if (++n % 100 === 0) console.log(`${n} 人まで完了`);
           }
         }));
@@ -148,7 +148,7 @@
     // 大きいので、1 部屋ずつの部品をつないで書き出す
     parts() {
       const rooms = Object.entries(state.rooms);
-      return [`{"exported_at":${JSON.stringify(new Date().toISOString())},"contacts":${JSON.stringify(state.contacts)},"rooms":{`, ...rooms.map(([id, l], i) => `${i ? ',' : ''}${JSON.stringify(id)}:${JSON.stringify(l)}`), '}}'];
+      return [`{"exported_at":${JSON.stringify(new Date().toISOString())},"unsure":${JSON.stringify(Object.keys(state.rooms).filter((id) => state.unsure[id]))},"contacts":${JSON.stringify(state.contacts)},"rooms":{`, ...rooms.map(([id, l], i) => `${i ? ',' : ''}${JSON.stringify(id)}:${JSON.stringify(l)}`), '}}'];
     },
     save({ force = false } = {}) {
       const r = check();
