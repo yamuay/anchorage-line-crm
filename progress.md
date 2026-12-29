@@ -16,6 +16,7 @@
 - **Codex 呼び出し**: STEP-016-EXTRA3-A5（5/10、`fe42a0b`、パッチ SHA-256 `c021bd86e3b022f6f016f59e10cc193964c73e0ed3ea2612176de59963b6adba`）FAIL（P0 0・P1 3・P2 3）。6 件とも対応した（切り戻しの手順を 4 か所でそろえ、テストで見る。ブロックの解除で見込み客に戻さない）。`npm test` 147 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-016-EXTRA3_A5_summary.md`
 - **Codex 呼び出し**: STEP-016-EXTRA3-A6（6/10）は、始まる前に利用枠が切れて判定なし。A7（7/10、`1355d7a`、パッチ SHA-256 `a837c0f37a29e680dc4dbd8bb01ad609e8ca8d535974874c987498cb1d3666c7`）FAIL（P0 0・P1 1・P2 1）。2 件とも対応した。`npm test` 147 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A7_summary.md`
 - **Codex 呼び出し**: STEP-016-EXTRA3-A8（8/10、`4a46fde`、パッチ SHA-256 `934047fd0f271c68963facbec35eb05ca5589a320184201713e1543f1107988a`）FAIL（P0 0・P1 1・P2 2）。3 件とも対応した（切り戻しで移す先を、届いた通ごとの表にまとめた）。`npm test` 147 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A8_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A9（9/10、`579f690`、パッチ SHA-256 `5ebc235b71e529f342dd6f38e9d7cf9b65c1e34a7c02083ab6366d9ff8cbd40e`）FAIL（P0 0・P1 3・P2 2。どれも切り戻しの手順）。CRM の今の位置をそのまま出す `state.sql` を足して、5 件とも対応した。`npm test` 148 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS（`state.sql` を含む）。要約は `review_feedback/STEP-016-EXTRA3_A9_summary.md`
 - **お客様に見える変更（自分の解釈で決めたもの）**: CRM が知らないボタンを押すと、「このボタンは、今は使えなくなりました。お手数ですが、ご用件やご回答を、このトークに文字で送ってください。スタッフが確認します。」と返す。文面は Ryota に確かめてもらう
 
 ## STEP-016 切替のブロッカーをなくす — Claude 2026-12-29

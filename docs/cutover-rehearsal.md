@@ -66,6 +66,7 @@ node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-last.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-start.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/tried.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/moved.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/state.sql
 ```
 
 **予行で作った `cutover-rehearsal/` の SQL は、当日に使いません。** 当日の最新の書き出しから作り直します。
