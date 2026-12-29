@@ -101,6 +101,8 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     const ids = w('ids.sql', keys.map((k, i) => `INSERT INTO richmenus (key, rich_menu_id) VALUES ('${k}', 'richmenu-${i + 1}');`).join('\n'));
     assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
+    // 直す人だけの小さな控えで流し直す: b だけを付け直し、プロラインのメニューの d には触らない（CRM のメニューが残っている a・c は外す）
+    assert.deepEqual(go('--rollback', '--original', w('few.json', { default: 'richmenu-5', users: { b: 'richmenu-9' } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["b"]}', 'POST richmenu/bulk/unlink {"userIds":["a","c"]}', 'POST user/all/richmenu/richmenu-5']);
     // 切り替えのあとの確認は読むだけ。違う人が残れば失敗、その人がブロックしていれば成功
     const chk = (env) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--apply', token, '--users', join(dir, 'u.json'), '--ids', ids, '--check'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, ...env } }); assert.equal(readFileSync(join(dir, 'log'), 'utf8'), ''); return r.status; };
     assert.deepEqual([chk({}), chk({ GONE: '1' }), chk({ GONE: '1', DEF: 'richmenu-9' })], [1, 0, 1]); // 既定のメニューが違うときも失敗
