@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './fakedb.js';
 import { Engine, computeAt, SCENARIOS } from '../src/engine.js';
+import { waiting } from '../src/extras.js';
 
 function setup() {
   let now = Date.UTC(2026, 11, 19, 1, 0); // 2026-12-19 10:00 JST
@@ -85,6 +86,21 @@ test('入会申込キーワード → 入会完了（管理画面） → 21 → 
   for (let i = 0; i < 30; i++) { advance(D); await tick(engine); }
   const e17 = await engine.db.prepare("SELECT * FROM enrollments WHERE user_id='U3' AND scenario='17'").first();
   assert.ok(e17, '17に移動している');
+});
+
+test('入会完了の処理待ちに届いた申込: フォームを始めず、受付の返信をして、未返信に出す', async () => {
+  for (const status of ['active', 'held']) for (const word of ['大橋', '博多', '荒江', '長浜']) {
+    const { engine, sent, replies, getNow } = setup(), say = (id, text) => engine.handleEvent({ type: 'message', source: { userId: 'U5' }, replyToken: 't', message: { type: 'text', id, text } });
+    await engine.upsertUser('U5', { display_name: 'A' }); await engine.upsertUser('UST', { notify: 1 }); await engine.enroll('U5', '40');
+    if (status === 'held') await engine.db.prepare("UPDATE enrollments SET status='held'").run();
+    await say('1', `メンバー登録申込（${word}）`);
+    assert.deepEqual((await engine.db.prepare("SELECT scenario FROM enrollments WHERE user_id='U5' AND status IN ('active','held')").all()).results.map((r) => r.scenario), ['40']);
+    assert.match(replies.at(-1)[0].text, /順次返信/);
+    assert.match(sent.find((s) => s.to === 'UST').m[0].text, /入会の処理待ち］メンバー登録申込/);
+    assert.deepEqual((await waiting(engine.db, getNow())).map((r) => r.body), [`［入会の処理待ち］メンバー登録申込（${word}）`]);
+    // 入会完了が送られたあとの申込は、今までどおり始める
+    if (status === 'active') { await tick(engine); await say('2', `メンバー登録申込（${word}）`); assert.equal((await engine.db.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE scenario IN ('35','36','38','39')").first()).n, 1); }
+  }
 });
 
 test('無料体験クーポン：URL発行、7日後に終了通知と入会特典、30へ', async () => {

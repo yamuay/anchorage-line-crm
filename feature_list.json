@@ -59,6 +59,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": ["STEP-016"]
+    },
+    {
+      "id": "STEP-018",
+      "title": "「入会完了」の処理待ちに届いた申込で、いらない申込フォームを送らない（STEP-017 A3 の P2。2026-12-29）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["STEP-017"]
     }
   ]
 }
