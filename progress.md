@@ -5,12 +5,13 @@
 
 ## OPS-003 Cloudflare の運用の文書と、切替のあとの計画 — Claude 2026-12-29
 
-> Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。DOC-001 → STEP-016 → OPS-003 の順にマージする）。文書だけで、コードと本番は変えていない。
+> Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。STEP-016 を先にマージする）。文書だけで、コードと本番は変えていない。
 
 - **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`README.md`、`feature_list.json`、`progress.md`
 - **C4（切り戻しの 3 か所の一致）**: `docs/webhook-failover.md`・`docs/cutover-guide.md` の 5・管理画面の設定ページの順番は STEP-016 でそろえた。管理画面に出るのは次の deploy のあと
 - **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
-- **NOT RUN**: Codex レビュー。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
+- **NOT RUN**: A1 の修正の Codex レビュー（A2）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
 
