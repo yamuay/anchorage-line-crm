@@ -5,7 +5,7 @@
 //   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users <users-menu.json> --ids <richmenus.sql> [--yes]
 //        users-menu.json は、切り替えの直前に CRM の D1 から書き出す（CRM がもう変えた人を、古いメニューに戻さないため）:
 //        node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
-//      切り替えのあとの確認（読むだけ）: D1 をもう一度書き出し、--yes の代わりに --check を付ける。今も友だちの人に違いが残っていれば失敗で終わる
+//      切り替えのあとの確認（読むだけ）: D1 をもう一度書き出し、--yes の代わりに --check を付ける。今も友だちの人に違いが残っているか、既定のメニューが違えば失敗で終わる
 //   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original <Webhook を変える直前に読んだ original.json> [--yes]
 //   --yes がなければ件数だけを出して止まる
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -19,6 +19,7 @@ const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1
 const die = (m) => { console.error(m); process.exit(1); };
 const json = (f) => JSON.parse(readFileSync(f, 'utf8'));
 if (!['--read', '--apply', '--rollback'].includes(mode) || !args[1]) die('使い方はこのファイルの先頭を見てください');
+if (args.includes('--check') && (mode !== '--apply' || args.includes('--yes'))) die('--check は --apply の確認だけに使います。--yes とは一緒に使えません');
 const token = await productionToken(args[1]);
 async function api(method, path, body) {
   for (let i = 1; ; i++) {
@@ -99,10 +100,11 @@ if (mode === '--apply') {
 }
 const total = groups.reduce((n, g) => n + g[1].length, 0);
 console.log(JSON.stringify({ 切り替える人: total, 個別の設定を外す人: unlink.length, リクエスト: groups.length, 既定のメニュー: defaultId ? '変える' : '外す' }));
-if (mode === '--apply' && args.includes('--check')) {
+if (args.includes('--check')) {
   const rest = groups.flatMap((g) => g[1]), friends = rest.length ? new Set(await followers()) : new Set(), left = rest.filter((u) => friends.has(u)).length;
-  console.log(JSON.stringify({ 違いが残っている人: rest.length, うち今も友だちの人: left }));
-  process.exit(left ? 1 : 0);
+  const def = await api('GET', 'user/all/richmenu'), defOk = def.status === 200 && def.body.richMenuId === defaultId;
+  console.log(JSON.stringify({ 違いが残っている人: rest.length, うち今も友だちの人: left, 既定のメニュー: defOk ? '合っている' : '違う' }));
+  process.exit(left || !defOk ? 1 : 0);
 }
 if (!args.includes('--yes')) die('実行するには --yes を付けてください');
 let bad = 0;

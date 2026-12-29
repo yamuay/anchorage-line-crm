@@ -88,7 +88,7 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
   const dir = mkdtempSync(join(tmpdir(), 'menus-')), w = (f, x) => { writeFileSync(join(dir, f), typeof x === 'string' ? x : JSON.stringify(x)); return join(dir, f); };
   // LINE への通信は偽物。a は合っている、b は違う、c は控えのあとの友だち（CRM のメニュー）、d は控えのあとにプロラインがメニューを付けた友だち
   const mock = w('mock.mjs', `import { appendFileSync } from 'node:fs'; globalThis.setTimeout = (f) => queueMicrotask(f);
-    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1', d: 'richmenu-9' }; let def = 'richmenu-5', asked = 0, bad = 1;
+    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1', d: 'richmenu-9' }; let def = process.env.DEF || 'richmenu-5', asked = 0, bad = 1;
     globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('https://api.line.me/v2/bot/', ''), m = o.method || 'GET'; if (m !== 'GET') appendFileSync(${JSON.stringify(join(dir, 'log'))}, m + ' ' + p + ' ' + (o.body || '') + '\\n');
       const j = (b, status = 200) => Response.json(b, { status }); if (p === 'info') return j({ basicId: '@bqy7929t', premiumId: '@anchoragekick' });
       if (p.startsWith('followers')) return j({ userIds: process.env.GROW ? [...'abcdefghijklmnop'].slice(0, ++asked) : process.env.GONE ? ['a', 'd'] : ['a', 'b', 'c', 'd'] }); if (process.env.FLAKY && p === 'user/a/richmenu' && bad-- > 0) return j({}, 400); if (p === 'richmenu/list') return j({ richmenus: [{ richMenuId: 'richmenu-1', name: 'crm-x' }, { richMenuId: 'richmenu-9', name: 'pl' }] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
@@ -102,7 +102,8 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
     // 切り替えのあとの確認は読むだけ。違う人が残れば失敗、その人がブロックしていれば成功
     const chk = (env) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--apply', token, '--users', join(dir, 'u.json'), '--ids', ids, '--check'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, ...env } }); assert.equal(readFileSync(join(dir, 'log'), 'utf8'), ''); return r.status; };
-    assert.deepEqual([chk({}), chk({ GONE: '1' })], [1, 0]);
+    assert.deepEqual([chk({}), chk({ GONE: '1' }), chk({ GONE: '1', DEF: 'richmenu-9' })], [1, 0, 1]); // 既定のメニューが違うときも失敗
+    for (const a of [['--rollback', token, '--original', join(dir, 'o.json')], ['--apply', token, '--users', join(dir, 'u.json'), '--ids', ids]]) { w('log', ''); assert.equal(spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', ...a, '--check', '--yes'], { cwd: new URL('..', import.meta.url) }).status, 1); assert.equal(readFileSync(join(dir, 'log'), 'utf8'), ''); } // --yes と一緒なら、何も書き込まない
     process.env.GONE = '1'; process.env.STUCK = '1'; const g = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--rollback', token, '--original', join(dir, 'o.json'), '--yes'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }); delete process.env.GONE;
     assert.equal(g.status, 0, g.stdout + g.stderr); assert.match(g.stdout, /"外れていない人":1,"うち今も友だちの人":0/); // 残ったのがブロックした人だけなら、成功
     process.env.STUCK = '1'; go('--rollback', '--original', join(dir, 'o.json')); // 受け付けられても外れていなければ、失敗にする

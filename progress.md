@@ -29,8 +29,9 @@
 - **Codex 呼び出し**: STEP-016-EXTRA-A1（追加 1/3、`e4df206`、パッチ SHA-256 `047b0e77a15e95096e44c5131308db57f101bcee300df622fd1a8f1548d0d250`）FAIL（P0 0・P1 2・P2 4）。6 件とも直した。確認の一覧は、止め始めた日の 0:00 からに広げた。`npm test` 138 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA_A1_summary.md`
 - **Codex 呼び出し**: STEP-016-EXTRA-A2（追加 2/3、`d41ff23`、パッチ SHA-256 `ca267fae454a0ffb691ac034a388046e935f917019cef0c78b6449391a29f0c2`）FAIL（P0 0・P1 2・P2 3）。5 件と、Claude が見つけた 44 番の漏れ 1 件を直した。`npm test` 140 件 PASS（Linux、Node 22）。手元の D1 で 1,200 人の SQL も流し直して PASS。要約は `review_feedback/STEP-016-EXTRA_A2_summary.md`
 - **Claude の読み直し**（`77e3816`、PC で。Codex ではない）: P1 相当 1 件（止めている間の新しい友だちがメッセージを送ると、手順の「何もしない」が先に当てはまり、あいさつが届かない）と P2 相当 4 件を直した。1 人につき全部の行を見る形にし、ボタンへの答えは一斉配信の除外から外した
-- **Codex 呼び出し**: STEP-016-EXTRA-A3（追加 3/3、`269047d`、パッチ SHA-256 `7b9f3f5b4d9a68a958a019e33767a9516d3bf7d6bd62cf8d9ad3dd30e36ae2f1`）FAIL（P0 0・P1 2・P2 2）。P1 2 件と P2 1 件を直した（P2 の 1 件は理由を書いて変えない）。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA_A3_summary.md`。**追加の 3 回を使い切ったので、このあとの進め方を Ryota に確認中**
+- **Codex 呼び出し**: STEP-016-EXTRA-A3（追加 3/3、`269047d`、パッチ SHA-256 `7b9f3f5b4d9a68a958a019e33767a9516d3bf7d6bd62cf8d9ad3dd30e36ae2f1`）FAIL（P0 0・P1 2・P2 2）。P1 2 件と P2 1 件を直した（P2 の 1 件は理由を書いて変えない）。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA_A3_summary.md`。追加の 3 回を使い切った
 - **Claude の読み直し**（`d1e84ca`、PC で。Codex ではない）: P0・P1 なし。P2 1 件（メニューの確認が失敗したときのやり直し方）を手順書で直した
+- **Codex 呼び出し**: STEP-016-EXTRA2-A1（直した所だけ、1/1、`28606bf`、パッチ SHA-256 `b189c990926a4b2f4a34e39b59bcad9cf98d5f2964555424c9d4c2eead695e89`）FAIL（P0 0・P1 1・P2 2。範囲の外の P0・P1 なし）。許可は決定カード「直した所だけ、あと1回」と、Ryota 2026-12-29「STEP-016-EXTRA2 の名前で、Codex をあと 1 回回してよい」。3 件とも直した。`npm test` 142 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA2_A1_summary.md`。**直した版は Codex の PASS が無い。このままマージしてよいかを Ryota に確認中**
 - **ふだんの動きの変更（自分の解釈で決めたもの）**: 「入会完了」を押すと、25・26 番（店舗・アクティブの質問）も止まる
 - **Ryota にお願いすること（自分の解釈で決めたもの）**: 1/3 の 0:00 から配信を始めるまで、プロラインの画面でシナリオを手で動かさない（1/5 までの「会員登録完了」は動かしてよい）。1/5 の 17:30 からは、プロラインで一斉配信もしない
 - **最後の差分の考え方を変えた**: 保留は、2 回目の書き出しの内容で入れ直す。CRM が先に動かした人と、2 回目の書き出しにいない人は自動で直さず、一覧に出して 1 人ずつ決める

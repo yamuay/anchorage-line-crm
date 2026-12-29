@@ -364,9 +364,11 @@ node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,ric
 node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/users-menu.json --ids import-data/richmenus.sql --yes
 #    ↑ の2行（書き出しと切り替え）を、続けてもう一度流す。書き出してから終わるまでの間にメニューが変わった人だけが直る
 #    「未反映」が残っても、「うち今も友だちの人」が 0 なら正常に終わる（ブロックした人には付けられないため）。0 でなければ、もう一度流す
-#    そのあと、もう一度書き出して、読むだけの確認をする（切り替えの間に CRM がメニューを変えた人も、全員を見比べる）。失敗で終わったら、上の書き出し（users-menu.json）からやり直し、--check が成功するまで進まない
+#    そのあと、もう一度書き出して、読むだけの確認をする（切り替えの間に CRM がメニューを変えた人も、既定のメニューも、全部を見比べる）
 node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/users-menu.json --ids import-data/richmenus.sql --check
+#    ↑ の確認の2行を、5分おいてもう一度流す（遅れて反映された切り替えを見のがさないため）。2回とも成功したら進む
+#    --yes か --check が失敗で終わったら、確認の2行だけをくり返さず、いちばん始めの書き出しと --yes の切り替えからやり直す
 #    → 17:30 までに終わったか、始めてよいかを決める
 node scripts/d1-apply.mjs import-data/cutover-last/4-start.sql --yes
 node scripts/d1-check.mjs import-data/cutover-last/check-start.sql
