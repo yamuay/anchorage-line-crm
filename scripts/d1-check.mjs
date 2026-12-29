@@ -10,11 +10,13 @@ import { readOnly, SAVES, summary } from './lib/d1check.mjs';
 
 const args = process.argv.slice(2), save = args[0] === '--save' ? args[1] : null, file = save ? null : args[0], die = (m) => { console.error(m); process.exit(1); };
 if (save ? !args[2] : !file) die('使い方はこのファイルの先頭を見てください');
-if (save && !SAVES.includes(args[2])) die('--save で書き出せるのは、手順書にある 3 つの SQL だけです');
-const text = save ? args[2] : readFileSync(file, 'utf8'), sql = readOnly(text), people = file && ['check-last.sql', 'tried.sql'].includes(basename(file));
 // 失敗したときに、前の結果を今の結果とまちがえないように、先に消す
-if (save || people) rmSync(save || `${file}.json`, { force: true });
-if (sql === '' && people && text.includes('確かめる人はいません')) { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
+const people = file && ['check-last.sql', 'tried.sql'].includes(basename(file));
+if (people) rmSync(`${file}.json`, { force: true });
+if (save && !SAVES.includes(args[2])) die('--save で書き出せるのは、手順書にある 3 つの SQL だけです');
+const text = save ? args[2] : readFileSync(file, 'utf8'), sql = readOnly(text);
+if (save) rmSync(save, { force: true });
+if (sql === '' && basename(file || '') === 'check-last.sql' && text.includes('確かめる人はいません')) { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
 if (!sql) die('読むだけの SQL ではないため、動かしません（4-start.sql などは wrangler の --file で流す）');
 let rows;
 try {

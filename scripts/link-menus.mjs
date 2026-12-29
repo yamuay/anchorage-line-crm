@@ -5,7 +5,7 @@
 //   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users <users-menu.json> --ids <richmenus.sql> [--yes]
 //        users-menu.json は、切り替えの直前に CRM の D1 から書き出す（CRM がもう変えた人を、古いメニューに戻さないため）:
 //        node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
-//   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original import-data/menus/original.json [--yes]
+//   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original <Webhook を変える直前に読んだ original.json> [--yes]
 //   --yes がなければ件数だけを出して止まる
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';

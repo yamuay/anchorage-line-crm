@@ -100,6 +100,8 @@ test('配信の停止: 止めると、あとから始まったシナリオも一
     run("INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('U2','21',1,1,'held',1)");
     assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /「保留」が 1件残っているため、再開していません[\s\S]*配信：停止中/);
     run("DELETE FROM enrollments WHERE user_id='U2'");
+    // 切替の途中（最後の差分が終わる前）は、保留が 0 件でも再開しない
+    run("INSERT INTO flags VALUES ('cutover','1')"); assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /最後の差分がまだ終わっていない[\s\S]*配信：停止中/); run("INSERT INTO flags VALUES ('cutover_done','2')");
     assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /配信：動いています/);
     await worker.scheduled({}, e, ctx); await settle();
     assert.equal((await all("SELECT step FROM enrollments"))[0].step, 4);
@@ -150,6 +152,7 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   assert.ok(!g['1-clear-test.sql'] && !g['2-users.sql'] && !g['3-held.sql']); assert.deepEqual(two.gone, [U[5]]);
   run(`UPDATE enrollments SET step=step-1, next_at=1 WHERE user_id='${U[0]}'`); // 1 回目の位置が古かったとき
   assert.throws(() => run(g['4-start.sql'])); // 最後の差分を流すまで始められない
+  assert.deepEqual(two.late.map((x) => [x.id, x.履歴なし]), [['c8', true]]); // 友だちになっただけの人も、確かめる一覧に出す
   for (let i = 0; i < 2; i++) run(g['last-users.sql']);
   assert.deepEqual(await rows('SELECT user_id,store,member,blocked FROM users ORDER BY user_id'), [[0, 'ohashi,0,0'], [1, 'hakata,1,0'], [2, 'arae,0,0'], [3, 'hakata,0,0'], [4, ',0,0'], [5, 'ohashi,0,0'], [6, 'ohashi,0,1'], [7, 'ohashi,0,0']].map(([i, x]) => `${U[i]},${x}`));
   assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[1]}' ORDER BY tag`), ['メンバー', '博多']); assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[4]}'`), []);

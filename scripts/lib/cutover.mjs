@@ -33,10 +33,11 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
       if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
     }
   }
-  // プロラインを止めたあと（止めた秒ちょうどを含む）に動きがあった人。再開位置の計算には入らないので、配信を始める前に1人ずつ確かめる
+  // プロラインを止めたあと（止めた秒ちょうどを含む）に動きがあった人と、履歴が 1 件も無い人（友だちになっただけで、あいさつが届いていないおそれ）。再開位置の計算には入らないので、配信を始める前に1人ずつ確かめる
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
     const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < until));
-    return room.length ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
+    const none = !data.rooms?.[c.id]?.length;
+    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
   });
   const t = Number(until), ID = /^U[0-9a-f]{32}$/;
   for (const h of held) if (!ID.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');

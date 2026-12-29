@@ -166,6 +166,8 @@ CRM用のメニューを本番アカウントに作り、そのIDをCRMに登録
 ### 手順5 Webhookを切り替える（あなた、約5分）
 ここで、お客様からのメッセージの届け先がプロラインからCRMに変わります。
 
+**変える直前に、Claudeが今のメニューをもう一度読み取って控えます**（元に戻すときに使う。朝のあとに友だちになった人のメニューも残すため）。「控えました」と聞いてから、すぐに始めてください。読めない人がいると控えは作られないので、もう一度読み直します。3回続けて失敗したら、Webhookを変えずに相談します。
+
 1. LINE Developers の「Messaging API設定」で、Webhook URLを次のように変える
 
    `https://step.anchorage.asia/webhook`
@@ -195,7 +197,8 @@ CRM用のメニューを本番アカウントに作り、そのIDをCRMに登録
    **`check-last.sql` に出た人は、自動では直していません。** CRMが先に動かした人と、新しい書き出しに出てこない人です。1人ずつ、今の保留・CRMで進行中のもの・プロラインの続きを見比べて、どれを残すかを決める
    - 二重に届くものは、残さない方の「停止」を押す
    - 店舗・会員・タグ・途中からの再開を直すときは、Claudeがその人だけのSQLを作り、あなたの許可のあとに流す（管理画面でタグを付けると、ルールの自動メッセージが動くことがあるため）
-   続けて、プロラインを止めたあとに動きがあった人（作り直した `late.json`）を1人ずつ確かめる
+   続けて、プロラインを止めたあとに動きがあった人と、履歴が1件も無い人（作り直した `late.json`）を1人ずつ確かめる
+   - 履歴が1件も無い人（`履歴なし`）：プロラインの画面で友だちになった日時を見る。止めたあとなら、下の「新しい友だち」と同じにする。前からの友だちなら、何もしない
    - 新しい友だち：**先に、その人の画面で進行中のシナリオを見る。** Webhookを変えたあとに追加した人は、CRMがあいさつを始めているので、もう一度始めない。何も始まっておらず、あいさつも届いていなければ、管理画面からシナリオを始める
    - ボタンやキーワードを送った人：プロラインが答えた内容に合わせて、保留の取り消し・シナリオの開始・タグを直す。始めたいシナリオに「保留」があるときは、**先にその行の「停止」を押して**から始める（保留のままだと始まりません）
    - 「停止中」のままなので、ここで始めたものもまだ送られません
@@ -308,6 +311,7 @@ node scripts/cutover.mjs <新しい書き出し> --until "2027-01-06 09:00" --ma
 node scripts/import-proline.mjs <新しい書き出し> --chunks import-data/chunks-0106 --prefix 20270106 --after import-data/chunks --match import-data/followers-0106/match.json --objects <新しい補足>
 #    ★ ここで止まる：compare.json の人を、Ryota がプロラインの画面と比べる。合っていたら次へ
 node scripts/copy-chat-media.mjs import-data/chunks-0106/media.json --bucket anchorage-line-media
+#    ↑ プロラインから取れない画像が 1 個あると分かっているので、「失敗 1」はそのまま進んでよい。2 以上なら調べる
 node scripts/import-proline.mjs --upload import-data/chunks-0106 --bucket anchorage-line-media --db anchorage-line-crm --yes
 # 全部入ったかを確かめる（これまでに入れたフォルダを全部並べる。「完了」以外なら進まない）
 node scripts/d1-check.mjs --save import-data/import-rows.json "SELECT key,n,status,inserted FROM import_chunks"
@@ -331,18 +335,21 @@ npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/richmenus
 node scripts/d1-check.mjs import-data/richmenus-check.sql
 #    「予定」と「一致」が同じ数でなければ、先へ進まない
 
+# 5b. Webhook を変える直前（手順5の前）：元に戻すときの控え
+node scripts/link-menus.mjs --read <トークンの一時ファイル> --out import-data/menus-before-webhook
+
 # 6. 動作確認の後（「停止中」のまま）：もう一度書き出す（run({ fresh: true })）
 node scripts/link-menus.mjs --read <トークンの一時ファイル> --out import-data/menus-last
 node scripts/fetch-followers.mjs <最後の書き出し> <トークンの一時ファイル> import-data/followers-last
 node scripts/import-proline.mjs <最後の書き出し> --chunks import-data/chunks-0106b --prefix 20270106b --after import-data/chunks --after import-data/chunks-0106 --match import-data/followers-last/match.json
 #    前日にも入れたときは --after import-data/chunks-0105 も、3 で補足を使ったときは --objects <最後の補足> も付ける（付け忘れると check-import.mjs が「完了」にならない）
-#    ★ ここで止まる：compare.json の人を、Ryota がプロラインの画面と比べる。合っていたら、3 と同じように --upload → check-import.mjs で「完了」
+#    ★ ここで止まる：compare.json の人を、Ryota がプロラインの画面と比べる。合っていたら、3 と同じように copy-chat-media.mjs（chunks-0106b の media.json）→ --upload → check-import.mjs で「完了」
 node scripts/cutover.mjs <最後の書き出し> --until "2027-01-06 09:00" --match import-data/followers-last/match.json --scenarios import-data/scenarios.json --menus import-data/menus-last/menus.json --since import-data/cutover --out import-data/cutover-last
 npx wrangler d1 execute anchorage-line-crm --remote --file=import-data/cutover-last/last-users.sql
 node scripts/d1-check.mjs import-data/cutover-last/check-last.sql
 #    last-users.sql を流したら、書き出しも cutover-last も作り直さない（別に作った last-users.sql はエラーで止まる）。違う人が見つかったら、その人だけを直す
 #    → check-last.sql.json と late.json の人を1人ずつ決めて直す
-#    メニューの一括切り替え（元に戻すときに使う original.json は、朝の import-data/menus のもの）
+#    メニューの一括切り替え（元に戻すときに使う original.json は、Webhook を変える直前の import-data/menus-before-webhook のもの）
 node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
 node scripts/link-menus.mjs --apply <トークンの一時ファイル> --users import-data/users-menu.json --ids import-data/richmenus.sql --yes
 #    ↑ の2行（書き出しと切り替え）を、続けてもう一度流す。書き出してから終わるまでの間にメニューが変わった人だけが直る
@@ -353,5 +360,6 @@ node scripts/d1-check.mjs import-data/cutover-last/check-start.sql
 #    → 管理画面で「配信を再開する」
 
 # 元に戻すとき：「配信をすべて止める」（stop.sql と同じ）→ オーナーがWebhook URLを戻す → 停止中と、結果待ち0人を確かめる → メニューを戻す → 15分後に node scripts/d1-check.mjs import-data/cutover-last/tried.sql で送った分の一覧（まだ最後の差分を作っていなければ import-data/cutover の tried.sql）
-node scripts/link-menus.mjs --rollback <トークンの一時ファイル> --original import-data/menus/original.json --yes
+node scripts/link-menus.mjs --rollback <トークンの一時ファイル> --original import-data/menus-before-webhook/original.json --yes
+#    「未反映」に数人が残ったら、控えのあとにブロックした人かを確かめる（ブロックした人には付けられない）。そうでなければ、もう一度流す
 ```

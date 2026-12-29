@@ -109,7 +109,7 @@ LINE 公式の友だち数（2,815）とは合いません。プロラインに�
 
 目安が、当日の手順 2 の 60 分から**書き出し・照合・テストデータの削除の時間を引いた残り**に収まらないときは、前日の 1/5 に一度取り込みます（本番への書き込みなので、Ryota の許可のあと）。
 
-- 前日分：`--chunks import-data/chunks-0105 --prefix 20270105 --after import-data/chunks` で作って `--upload`
+- 前日分：`--chunks import-data/chunks-0105 --prefix 20270105 --after import-data/chunks` で作り、画面と比べ、画像をコピーしてから（`copy-chat-media.mjs import-data/chunks-0105/media.json --bucket anchorage-line-media`）`--upload`
 - 当日分：`--chunks import-data/chunks-0106 --prefix 20270106 --after import-data/chunks --after import-data/chunks-0105`（`--after` は 2 つ付けられます）
 - 前日分と当日分が重なっても、同じ履歴は二重に入りません
 - 当日は、配信を始める前に、`scripts/check-import.mjs` で、作ったファイルが全部登録され、全部入ったこと（判定「完了」）を確かめます。「待ち 0・失敗 0」だけでは、登録し忘れたファイルを見落とします

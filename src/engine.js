@@ -115,7 +115,8 @@ export class Engine {
       ...(a.tagsRemove || []).map((tag) => this.db.prepare('DELETE FROM user_tags WHERE user_id=? AND tag=?').bind(userId, tag)),
     ]);
     // タグだけが変わったときも、切替の最後の差分（scripts/lib/cutover.mjs）で「CRM が先に動かした人」と分かるようにする
-    if (res?.some((r) => r.meta?.changes)) await this.db.prepare('UPDATE users SET updated_at=? WHERE user_id=?').bind(this.now(), userId).run();
+    // 書けなくても、続きのシナリオやルールは動かす
+    if (res?.some((r) => r.meta?.changes)) try { await this.db.prepare('UPDATE users SET updated_at=? WHERE user_id=?').bind(this.now(), userId).run(); } catch (e) { console.error('updated_at', e?.name); }
     const f = {};
     if (a.setStore) f.store = a.setStore;
     if (a.member != null) f.member = a.member;
