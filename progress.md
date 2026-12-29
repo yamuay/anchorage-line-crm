@@ -7,7 +7,7 @@
 
 > Ryota 2026-12-29 の依頼のフェーズ C（C1〜C4）と D（計画の文書だけ）。ブランチ `ops-003-cloudflare-operations`（STEP-016 の上に作った。STEP-016 を先にマージする）。文書だけで、コードと本番は変えていない。
 
-- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A6_summary.md`、`README.md`、`feature_list.json`、`progress.md`
+- **変更ファイル**: `docs/cloudflare-operations.md`（新規。C1・C2・C3）、`docs/roadmap-post-cutover.md`（新規。D）、`review_feedback/OPS-003_A1〜A7_summary.md`、`README.md`、`feature_list.json`、`progress.md`
 - **C4（切り戻しの 3 か所の一致）**: `docs/webhook-failover.md`・`docs/cutover-guide.md` の 5・管理画面の設定ページの順番は STEP-016 でそろえた。管理画面に出るのは次の deploy のあと
 - **PASS**: Cloudflare の上限と料金を、2026-12-29 に公式文書で確かめた（出典は文書の末尾）
 - **Codex 呼び出し**: OPS-003-A1（1/10、`665aa93`、パッチ SHA-256 `e6d64cff452b9dbecaa3349c80b687b9b25a69c02069376801954b93700e99ba`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A1_summary.md`
@@ -15,8 +15,9 @@
 - **Codex 呼び出し**: OPS-003-A3（3/10、`42ff3e1`、パッチ SHA-256 `25ff4c1a1d9bcb1d69f3915bacf157ec16cf147b04d9a7493cf428760ce23ca2`）FAIL（P1 2・P2 1）。D1 の復元の手順で、もともと止めていた配信を再開しない・始まっていた一斉配信を送り直さないようにした。要約は `review_feedback/OPS-003_A3_summary.md`
 - **Codex 呼び出し**: OPS-003-A4（4/10、`c232eb7`、パッチ SHA-256 `8aab19a0dab1b317c830369b06100661254bf213c8c4db1e938ee7a12e21599e`）FAIL（P1 5・P2 1、すべて D1 の復元の手順）。全体を戻して再開する手順は載せないことにした。要約は `review_feedback/OPS-003_A4_summary.md`
 - **Codex 呼び出し**: OPS-003-A5（5/10、`966fa47`、パッチ SHA-256 `85bcf0dcbbb9f9f069737565e56bd8b66a758b3bc05c4805231f34e6ae007c40`）FAIL（P1 2・P2 1）。3 件とも直した。要約は `review_feedback/OPS-003_A5_summary.md`
-- **Codex 呼び出し**: OPS-003-A6（6/10、`e54adc9`、パッチ SHA-256 `568aef46fbf1bd6f15ae9a2350418d66aeb7840a7c06569472da34700f9726b1`）**PASS**（P2 2）。2 件とも直した。直したので、マージの前にもう一度レビューする。要約は `review_feedback/OPS-003_A6_summary.md`
-- **NOT RUN**: A6 のあとの Codex レビュー（A7）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **Codex 呼び出し**: OPS-003-A6（6/10、`e54adc9`、パッチ SHA-256 `568aef46fbf1bd6f15ae9a2350418d66aeb7840a7c06569472da34700f9726b1`）**PASS**（P2 2）。1 件は直し、1 件（反映の前の確認）は A7 で一部だけと分かり、直し足した。要約は `review_feedback/OPS-003_A6_summary.md`
+- **Codex 呼び出し**: OPS-003-A7（7/10、`789abb5`、パッチ SHA-256 `0eb9625e6466cb194c800239ab438ba848e5733ff8116dd7f8306bf903e36707`）FAIL（P1 1・P2 2）。3 件とも直した。要約は `review_feedback/OPS-003_A7_summary.md`。次は PR 31 が PASS になってから回す
+- **NOT RUN**: A7 の修正の Codex レビュー（A8）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
 
