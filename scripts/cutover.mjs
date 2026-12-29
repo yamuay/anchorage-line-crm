@@ -10,7 +10,7 @@
 //   2-users.sql       友だち・店舗・会員状態・タグを入れる
 //   3-held.sql        配信途中のシナリオを「保留」で入れる（まだ送信されない）
 //   4-start.sql       保留を解除して配信を始める。プロラインの配信停止と本番の動作確認が済んでから流す
-//   stop.sql          元に戻すとき用。CRMのシナリオ配信をすべて保留にする
+//   stop.sql          元に戻すとき用。CRMのシナリオ配信をすべて保留にし、送信中・予約の一斉配信も止める
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { convertAll, parseJst } from './lib/proline.mjs';

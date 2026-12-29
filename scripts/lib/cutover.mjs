@@ -57,7 +57,13 @@ ${rows.join(',\n')}) v
 WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=v.column1 AND u.blocked=0)
   AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=v.column1 AND e.scenario=v.column2);\n` : '-- 再開するシナリオはありません\n',
     '4-start.sql': "UPDATE enrollments SET status='active' WHERE status='held';\n",
-    'stop.sql': "UPDATE enrollments SET status='held' WHERE status='active';\n",
+    // 元に戻すとき用。シナリオのほかに、一斉配信（送信中は一時停止、予約は下書き）も止める。
+    // 1人あての予約送信はプロラインに同じものが無く、消すと届かなくなるので、ここでは触らない
+    'stop.sql': [
+      "UPDATE enrollments SET status='held' WHERE status='active';",
+      `UPDATE broadcasts SET status='paused', updated_at=${now} WHERE status='sending';`,
+      `UPDATE broadcasts SET status='draft', send_at=NULL, nonce=NULL, track=NULL, total=0, updated_at=${now} WHERE status IN ('scheduled','preparing');`,
+    ].join('\n') + '\n',
   };
   return { users, held, noId, files, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
 }

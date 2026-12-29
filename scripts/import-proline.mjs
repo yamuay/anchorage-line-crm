@@ -1,6 +1,6 @@
 // プロラインの書き出しデータをCRMに取り込む
 //   集計だけ:    node scripts/import-proline.mjs <書き出し.json> --dry-run [--match import-data/match.json] [--objects 補足.json]
-//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする）
+//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする。何度でも付けられる）
 //   SQLを作る:   node scripts/import-proline.mjs <書き出し.json> --out import-data/sql [--match …]
 //   履歴だけを毎日少しずつ取り込む（無料プラン用）:
 //     1. node scripts/import-proline.mjs <書き出し.json> --chunks import-data/chunks --prefix 20261219 [--match …] [--objects …]
@@ -89,7 +89,8 @@ if (chunkDir) {
   mkdirSync(chunkDir, { recursive: true });
   const list = []; let size = 0;
   const prev = new Set();
-  if (opt('--after')) for (const c of JSON.parse(readFileSync(join(opt('--after'), 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(opt('--after'), c.file), 'utf8'))) prev.add(row.at(-1));
+  // --after は何度でも付けられる（前日に先に入れた分がある場合など）
+  for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.add(row.at(-1));
   const fresh = r.messages.filter((m) => !prev.has(m.ext_id));
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;

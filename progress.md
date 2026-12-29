@@ -3,6 +3,18 @@
 > セッションが切れても続きから進められるように、1 つの作業ごとに追記する（新しいものを上に）。
 > 受け入れフラグ（`feature_list.json` の `passes`）は、人が確かめたあとにだけ、人が立てる。
 
+## STEP-016 切替のブロッカーをなくす — Claude 2026-12-29
+
+> Ryota 2026-12-29 の依頼のフェーズ B（B1〜B7）と、README の「プロライン解約ゲート」。ブランチ `step-016-cutover-blockers`（DOC-001 の上に作った。DOC-001 を先にマージする）。
+
+- **変更ファイル（文書）**: `docs/deploy-step-014.md`（B1、新規。反映ずみの記録と止め方）、`docs/cutover-guide.md`（B2・B6 と監査の G1〜G6）、`docs/cutover-rehearsal.md`（B3、新規）、`docs/acceptance-test-line.md`（B4、新規）、`docs/legacy-line-urls.md`（B5、新規）、`docs/webhook-failover.md`、`README.md`、`feature_list.json`
+- **変更ファイル（コード）**: `scripts/lib/cutover.mjs`（`stop.sql` が、シナリオだけでなく、送信中・予約ずみの一斉配信も止める）、`scripts/import-proline.mjs`（`--after` をくり返し指定できる）、`scripts/export-proline.browser.js`（新規。プロラインの書き出し）、`src/extra-pages.js`（管理画面の「Webhookの切り戻し」の順番）、`test/cutover-routes.test.js`（B7、新規 7 件）
+- **切り戻しの順番を変えた**: 止める → Webhook を戻す → もう一度止めて 0 件を確かめる → プロラインを「稼働中」に戻す（最後）。前の文書は、CRM を止める手順が抜けていて、二重に届くおそれがあった
+- **PASS**: `npm test` 122 件（Linux、Node 22）
+- **NOT RUN**: Codex レビュー、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、テスト用 LINE での操作、管理画面の文面の本番への反映（`npm run deploy`。Ryota の許可のあと）
+- **自分の解釈で決めたこと**: (1) 切り戻しのとき、1 人あてに予約した返信は止めない（プロラインに同じものが無いため） (2) 予約ずみの一斉配信は、止めるときに下書きへ戻す
+- **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) `docs/acceptance-test-line.md` の確認 (3) 1/4〜1/5 の予行の日時
+
 ## DOC-001 切替前の監査レポート — Claude 2026-12-29
 
 > Ryota 2026-12-29「依頼：プロライン廃止に向けた anchorage-line-crm のレビュー・修正・ブラッシュアップ」のフェーズ A。ブランチ `docs-001-pre-cutover-audit`。

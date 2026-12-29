@@ -45,6 +45,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": []
+    },
+    {
+      "id": "STEP-016",
+      "title": "切替のブロッカーをなくす（2026-12-29、フェーズ B）：完了の判定、予行と照合、確認表、切り戻しの順番、書き出しスクリプト、回帰テスト",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["DOC-001"]
     }
   ]
 }
