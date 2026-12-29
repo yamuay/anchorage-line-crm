@@ -1,11 +1,12 @@
 // 切替当日のSQLを組み立てる（通信も書き込みもしない）
-import { lineIdOf, toSql } from './proline.mjs';
-import { resumePoints } from './resume.mjs';
+import { directionOf, lineIdOf, timeOf, toSql } from './proline.mjs';
+import { resumePoints, STEP_OF } from './resume.mjs';
 import { STORES } from '../../src/config/content.js';
 import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
+import { SWITCH_SQL } from '../../src/stop.js';
 import { RICH_MENUS } from '../../src/config/richmenus.js';
 
-export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now }) {
+export function buildCutover(data, r, { until, from = until, idMap = {}, menus = {}, scenarios = [], now, first = null }) {
   // プロラインの履歴から分かるのは「組み込みの何通目か」。画面で編集したシナリオは、編集後の位置に直す
   const edited = mergeScenarios(scenarios);
   const moved = Object.fromEntries(Object.keys(SCENARIOS).map((id) => [id, remapSteps(edited[id].steps.map((s) => s.base ?? null), SCENARIOS[id].steps.length)]));
@@ -23,20 +24,135 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
   let noId = 0;
   for (const c of data.contacts) {
     if (!c.is_follow) continue; // ブロック中の人には再開しない
-    const points = resumePoints(data.rooms?.[c.id] || [], until);
+    const points = resumePoints(data.rooms?.[c.id] || [], until, from);
     if (!points.length) continue;
     const user_id = lineIdOf(c.profile_url) || idMap[c.id];
     if (!user_id) { noId++; continue; }
     for (const p of points) {
       const k = `${user_id} ${p.scenario}`;
-      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
+      // 0 はまだ始まっていない人。編集で先頭に足した通も送るので、位置を直さない
+      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: p.step && moved[p.scenario][p.step] }); }
     }
   }
-  const t = Number(until);
-  const rows = held.map((h) => `('${h.user_id}','${h.scenario}',${h.step},${h.next_at})`);
+  // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
+  // そのため、止め始めた日の前の日の 17:30（日本時間。前の日の 18:00 に送るはずだった分も見るため）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
+  const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST - 6.5 * 3600e3;
+  // 一斉配信（同じものが 50 人以上に出ている）は「動き」に数えない。除いた数は画面に出す。ボタンへの答えは、同じ文が何人に出ていても除かない
+  const same = (m) => String(m.message_template_id ?? m.content ?? ''), many = {};
+  for (const c of data.contacts) for (const k of new Set((data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= day && directionOf(m) !== 'in' && !STEP_OF.has(m.message_template_id) && !String(m.content || '').includes('回答ありがとう')).map(same))) many[k] = (many[k] || 0) + 1;
+  const mass = Object.keys(many).filter((k) => k && many[k] >= 50);
+  const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
+    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id) && (directionOf(m) === 'in' || !mass.includes(same(m))))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));
+    const none = !data.rooms?.[c.id]?.length;
+    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 止め始める前だけ: !none && room.every((m) => timeOf(m) < from), プロラインからの予定: held.filter((h) => h.user_id === (lineIdOf(c.profile_url) || idMap[c.id])).map((h) => h.scenario).join('、'), 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
+  });
+  const t = Number(until), ID = /^U[0-9a-f]{32}$/;
+  for (const h of held) if (!ID.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');
+  const tagsOf = new Map();
+  for (const [u, tag] of tags) tagsOf.set(u, (tagsOf.get(u) || new Set()).add(tag));
+  // 1 回目の控え。2 回目（最後の差分）で、増えた・変わった人を見つけるのに使う
+  const state = Object.fromEntries(users.map((u) => [u.user_id, JSON.stringify([u.blocked, u.store, u.member, [...(tagsOf.get(u.user_id) || [])].sort(), u.rich_menu])]));
+  // この回の番号。2 回目も 1 回目と同じ番号で入れる。切替で入れた行の updated_at・created_at は、すべてこの番号になる
+  const run = first ? first.now : now;
+  if (!Number.isSafeInteger(run)) throw new Error('切替の番号が正しくありません');
+  const sql = (l) => (l.length ? `held(user_id,scenario,step,next_at) AS (VALUES\n${l.map((h) => `('${h.user_id}','${h.scenario}',${h.step},${h.next_at})`).join(',\n')})` : 'held(user_id,scenario,step,next_at) AS (SELECT NULL,NULL,NULL,NULL WHERE 0)');
+  const HELD = sql(held);
+  // CRM が先に動かした人（Webhook を変えたあとの友だち追加・ボタン・管理画面の操作。店舗・会員・メニュー・タグを変えると users.updated_at が変わる）。この人は書きかえず、保留も足さず、check-last.sql に出す
+  const touched = (id) => `(EXISTS (SELECT 1 FROM users u WHERE u.user_id=${id} AND u.updated_at<>${run}) OR EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=${id} AND x.created_at<>${run}))`;
+  // 書き込む SQL の先頭に置く。この回の印（flags の cutover）が無い・別の回のものなら、JSON のまちがいとしてエラーで止まる
+  const guard = `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover' AND value='${run}') THEN '{}' ELSE 'この回の切替ではありません' END) AS 確認;\n`;
+  const hold = `INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at)
+WITH ${HELD}
+SELECT h.user_id, h.scenario, h.step, h.next_at, 'held', ${run} FROM held h
+WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)
+  AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario)
+  AND NOT ${touched('h.user_id')};\n`;
+  // 予定の保留が、どうなったか。「入った」から「理由の分からないもの」までの合計が「保留の予定」になる。「理由の分からないもの」「位置がちがうもの」が 0 でなければ進まない
+  const into = 'EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario AND e.created_at=' + run + ')', sendable = 'EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)';
+  const counts = `EXISTS (SELECT 1 FROM flags WHERE name='delivery' AND value='stop') AS 停止中,
+  EXISTS (SELECT 1 FROM flags WHERE name='cutover' AND value='${run}') AS この回の印,
+  ${held.length} AS 保留の予定,
+  (SELECT COUNT(*) FROM held h WHERE ${into}) AS 入った,
+  (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND NOT ${sendable}) AS ブロック中か未登録,
+  (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND ${sendable} AND ${touched('h.user_id')}) AS CRMが先に動かした人の分,
+  (SELECT COUNT(*) FROM held h WHERE NOT ${into} AND ${sendable} AND NOT ${touched('h.user_id')}) AS 理由の分からないもの,
+  (SELECT COUNT(*) FROM held h WHERE NOT ${touched('h.user_id')} AND EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=h.user_id AND e.scenario=h.scenario AND e.created_at=${run} AND e.status IN ('held','active') AND (e.step<>h.step OR e.next_at<>h.next_at))) AS 位置がちがうもの`;
+  // 切り戻しの一覧の始めの位置。1 回目の保留を残した人もいるので、両方のうち手前の位置を使う（もれるより、余分に出る方に倒す）
+  const start = new Map();
+  for (const h of [...(first?.held || []), ...held]) { const k = `${h.user_id} ${h.scenario}`; if (!start.has(k) || start.get(k).step > h.step) start.set(k, h); }
   const files = {
-    // 切替後に誤って流しても新しいデータが消えないよう、配信停止より前のものだけを対象にする
+    // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った・送ったかもしれない分の一覧。
+    // 送る前に位置を進めるので、始めの位置から今の位置までのうち「送信済み」の記録が無い通は、すべて「不明」（処理が途中で切れた・応答や記録が無かった）。
+    // 通は番号で比べる。「編集されたシナリオ」が 0 でないときは、番号がずれているので、この一覧だけで決めない
+    'tried.sql': `WITH RECURSIVE ${sql([...start.values()])},
+n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200),
+tried(user_id, 内容, 結果) AS (
+SELECT user_id, detail, '送信済み' FROM events WHERE kind='sent' AND at>=${run} AND detail LIKE '%#%'
+UNION SELECT e.user_id, e.scenario||'#'||n.i, '不明' FROM enrollments e LEFT JOIN held h ON h.user_id=e.user_id AND h.scenario=e.scenario AND e.created_at=${run}
+  JOIN n ON n.i>COALESCE(h.step,0) AND n.i<=e.step
+  WHERE e.created_at>=${run} AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||n.i AND v.at>=e.created_at
+    AND NOT EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=e.user_id AND x.scenario=e.scenario AND x.id>e.id AND x.created_at<=v.at))
+UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${run} AND detail LIKE '%#%:%'
+UNION SELECT user_id, 'ルール'||substr(detail,1,instr(detail||' ',' ')-1), '要確認' FROM events WHERE kind='rule' AND at>=${run}
+UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${run})
+SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集されたシナリオ FROM scenarios WHERE updated_at>=${run}) s LEFT JOIN tried t ON 1 ORDER BY t.結果, t.user_id;\n`,
+    // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
+    'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
+  };
+  const base = { users, held, late, mass: mass.map((k) => many[k]), noId, state, run, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
+  if (users.some((u) => !ID.test(u.user_id))) throw new Error('友だちの ID に、正しくない値があります');
+  if (first) {
+    // 最後の差分。1 回目のあとに増えた人・変わった人（あとから LINE の ID と結び付いた人を含む）を直し、保留は 2 回目の内容で入れ直す
+    const more = users.filter((u) => state[u.user_id] !== first.state[u.user_id]), gone = Object.keys(first.state).filter((id) => !state[id]);
+    if (gone.some((id) => !ID.test(id))) throw new Error('友だちの ID に、正しくない値があります');
+    const str = (v) => (v == null ? 'NULL' : `'${String(v).replaceAll("'", "''")}'`);
+    const look = [...new Set([...more.map((u) => u.user_id), ...first.held.map((h) => h.user_id), ...held.map((h) => h.user_id)])].filter((id) => state[id]);
+    const people = [...look.map((id) => `('${id}',0)`), ...gone.map((id) => `('${id}',1)`)];
+    const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
+    const done = `EXISTS (SELECT 1 FROM flags WHERE name='cutover_done' AND value='${now}')`;
+    return { ...base, more, gone, files: {
+      'last-users.sql': [
+        guard,
+        // 流せるのは、最後の差分のうち最初に流した 1 つだけ（同じファイルは何度でもよい）。配信を始めたあとも止める
+        `INSERT OR IGNORE INTO flags (name,value) VALUES ('cutover_last','${now}');\n`,
+        `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover_last' AND value='${now}') AND NOT EXISTS (SELECT 1 FROM enrollments WHERE status='active' AND created_at=${run}) THEN '{}' ELSE '別の最後の差分を流したか、もう始めています' END) AS 確認;\n`,
+        ...more.flatMap((u) => [...toSql({ users: [u], tags: [], messages: [] }, run)]),
+        ...more.flatMap((u) => { const id = `'${u.user_id}'`, mine = `NOT ${touched(id)}`; return [
+          ...JSON.parse(first.state[u.user_id] || '[0,0,0,[]]')[3].filter((x) => !tagsOf.get(u.user_id)?.has(x)).map((x) => `DELETE FROM user_tags WHERE user_id=${id} AND tag=${str(x)} AND ${mine};\n`),
+          ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),
+          `UPDATE users SET blocked=${Number(u.blocked)}, store=${str(u.store)}, member=${Number(u.member)}, rich_menu=${str(u.rich_menu)} WHERE user_id=${id} AND ${mine};\n`,
+        ]; }),
+        // 1 回目の保留は、位置が変わった・続きが無くなった・結び付かなくなった人もいるので、いったん全部消して 2 回目の内容を入れる（手で止めたものは戻らない）
+        `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')};\n`,
+        hold, `INSERT OR REPLACE INTO flags (name,value) VALUES ('cutover_done','${now}');\n`,
+      ].join(''),
+      // 1 人ずつ決める人（読むだけ）
+      'check-last.sql': people.length ? `WITH ${HELD},
+p(user_id,gone) AS (VALUES
+${people.join(',\n')})
+SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' ELSE 'CRMが先に動かした' END AS 理由,
+  ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
+  ${list('held', '')} AS プロラインの続き
+FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
+      // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、同じシナリオの重複 0、理由の分からないもの 0、位置がちがうもの 0、残った保留 0 でなければ再開しない
+      'check-start.sql': `WITH ${HELD}
+SELECT ${counts},
+  ${done} AS 最後の差分,
+  (SELECT COUNT(*) FROM (SELECT 1 FROM enrollments WHERE status IN ('held','active') GROUP BY user_id, scenario HAVING COUNT(*)>1)) AS 同じシナリオの重複,
+  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
+  (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
+      // この回に入れた人だけを始める。last-users.sql が最後まで終わっていなければ、エラーで止まる
+      '4-start.sql': `${guard}SELECT json(CASE WHEN ${done} THEN '{}' ELSE '最後の差分を流していません' END) AS 確認;\nUPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
+      ...files,
+    } };
+  }
+  return { ...base, files: {
+    // テスト用のデータを消す。最初に、この回の印を付ける。別の回の印がすでにあれば、何も消さずにエラーで止まる
     '1-clear-test.sql': [
+      `INSERT OR IGNORE INTO flags (name,value) VALUES ('cutover','${run}');`,
+      guard.trim(),
       `DELETE FROM user_tags WHERE user_id IN (SELECT user_id FROM users WHERE updated_at<${t});`,
       `DELETE FROM users WHERE updated_at<${t};`,
       `DELETE FROM enrollments WHERE created_at<${t};`,
@@ -50,14 +166,12 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
       `DELETE FROM links WHERE broadcast_id IS NOT NULL AND created_at<${t};`,
       `DELETE FROM messages WHERE source<>'proline' AND at<${t};`,
     ].join('\n') + '\n',
-    '2-users.sql': [...toSql({ users, tags, messages: [] }, now)].join(''),
-    '3-held.sql': rows.length ? `INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at)
-SELECT v.column1, v.column2, v.column3, v.column4, 'held', ${now} FROM (VALUES
-${rows.join(',\n')}) v
-WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=v.column1 AND u.blocked=0)
-  AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id=v.column1 AND e.scenario=v.column2);\n` : '-- 再開するシナリオはありません\n',
-    '4-start.sql': "UPDATE enrollments SET status='active' WHERE status='held';\n",
-    'stop.sql': "UPDATE enrollments SET status='held' WHERE status='active';\n",
-  };
-  return { users, held, noId, files, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
+    '2-users.sql': [guard, ...toSql({ users, tags, messages: [] }, run)].join(''),
+    '3-held.sql': guard + hold,
+    // 3-held.sql のあとに流す確認（読むだけ）。停止中 1、この回の印 1、理由の分からないもの 0、前からの続き 0 でなければ、先へ進まない
+    'check.sql': `WITH ${HELD}
+SELECT ${counts},
+  (SELECT COUNT(*) FROM enrollments WHERE status IN ('active','held') AND created_at<>${run}) AS 前からの続き;\n`,
+    ...files,
+  } };
 }

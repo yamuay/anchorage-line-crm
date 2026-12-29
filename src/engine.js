@@ -8,6 +8,7 @@ import { findKeyword, keywordRules } from './extras.js';
 import { personToken } from './links.js';
 import { runRules } from './rules.js';
 import { applyInflow } from './inflow.js';
+import { RUNNING } from './stop.js';
 import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
@@ -109,10 +110,13 @@ export class Engine {
   // depth は IF-THENルールから呼ばれた深さ（ルールの輪を止めるため）
   async applyActions(userId, a = {}, depth = 0) {
     const added = a.tagsAdd || [];
-    const res = await this.db.batch([
-      ...(a.tagsAdd || []).map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
+    const res = added.length || a.tagsRemove?.length ? (await this.db.batch([
+      // タグだけが変わるときも、切替の最後の差分（scripts/lib/cutover.mjs）で「CRM が先に動かした人」と分かるように、更新の時刻を同じ一括処理で変える
+      this.db.prepare(`UPDATE users SET updated_at=? WHERE user_id=? AND (EXISTS (SELECT 1 FROM json_each(?) j WHERE j.value NOT IN (SELECT tag FROM user_tags t WHERE t.user_id=users.user_id))
+        OR EXISTS (SELECT 1 FROM user_tags t WHERE t.user_id=users.user_id AND t.tag IN (SELECT value FROM json_each(?))))`).bind(this.now(), userId, JSON.stringify(added), JSON.stringify(a.tagsRemove || [])),
+      ...added.map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
       ...(a.tagsRemove || []).map((tag) => this.db.prepare('DELETE FROM user_tags WHERE user_id=? AND tag=?').bind(userId, tag)),
-    ]);
+    ])).slice(1) : [];
     const f = {};
     if (a.setStore) f.store = a.setStore;
     if (a.member != null) f.member = a.member;
@@ -146,11 +150,16 @@ export class Engine {
     if (!sc.enabled) { await this.log(userId, 'skip', `停止中のシナリオ ${scenarioId}`); return false; }
     const active = await this.db.prepare("SELECT id FROM enrollments WHERE user_id=? AND scenario=? AND status IN ('active','held')").bind(userId, scenarioId).first();
     if (active) return true; // 進行中・保留中（切替時に続きから再開する分）なら二重登録しない
-    for (const s of sc.stopOnStart || []) await this.stopScenario(userId, s);
     const now = this.now();
     const at = viaNext ? now : computeAt(now, sc.start, this.tz);
-    await this.db.prepare("INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) VALUES (?,?,0,?,'active',?)")
-      .bind(userId, scenarioId, at, now).run();
+    // 上の確認のあとに、別の処理（切替の SQL など）が同じシナリオを入れていたら、二重に入れない
+    // このとき、ほかのシナリオも止めない（停止と登録は、1 つのまとまりで行う）
+    const none = "NOT EXISTS (SELECT 1 FROM enrollments WHERE user_id=?1 AND scenario=?2 AND status IN ('active','held'))";
+    const r = (await this.db.batch([
+      ...(sc.stopOnStart || []).filter((s) => s !== scenarioId).map((s) => this.db.prepare(`UPDATE enrollments SET status='cancelled' WHERE user_id=?1 AND scenario=?3 AND status IN ('active','held') AND ${none}`).bind(userId, scenarioId, s)),
+      this.db.prepare(`INSERT INTO enrollments (user_id, scenario, step, next_at, status, created_at) SELECT ?1,?2,0,?3,'active',?4 WHERE ${none}`).bind(userId, scenarioId, at, now),
+    ])).at(-1);
+    if (r?.meta?.changes === 0) return true;
     await this.log(userId, 'enroll', scenarioId);
     return true;
   }
@@ -164,7 +173,7 @@ export class Engine {
     let sent = 0;
     // 停止中のシナリオの人は、その位置のまま待つ
     const off = JSON.stringify(Object.entries(await this.scenarios()).filter(([, s]) => !s.enabled).map(([id]) => id));
-    const waiting = "status='active' AND scenario NOT IN (SELECT value FROM json_each(?))";
+    const waiting = `status='active' AND scenario NOT IN (SELECT value FROM json_each(?)) AND ${RUNNING}`;
     for (let round = 0; round < maxRounds; round++) {
       const now = this.now();
       const due = await this.db.prepare(`SELECT * FROM enrollments WHERE ${waiting} AND next_at<=? ORDER BY next_at LIMIT 100`).bind(off, now).all();
@@ -191,14 +200,14 @@ export class Engine {
     }
     // 状態を先に進めてから送る（二重送信防止）
     if (e.step >= sc.steps.length) {
-      const r = await this.db.prepare("UPDATE enrollments SET status='done' WHERE id=? AND status='active'").bind(e.id).run();
+      const r = await this.db.prepare(`UPDATE enrollments SET status='done' WHERE id=? AND status='active' AND ${RUNNING}`).bind(e.id).run();
       if (r.meta?.changes === 0) return;
       if (sc.next) await this.enroll(e.user_id, sc.next, { viaNext: true });
       return;
     }
     const step = sc.steps[e.step];
     const nextAt = computeAt(this.now(), step.after, this.tz);
-    const r = await this.db.prepare("UPDATE enrollments SET step=step+1, next_at=? WHERE id=? AND step=? AND status='active'").bind(nextAt, e.id, e.step).run();
+    const r = await this.db.prepare(`UPDATE enrollments SET step=step+1, next_at=? WHERE id=? AND step=? AND status='active' AND ${RUNNING}`).bind(nextAt, e.id, e.step).run();
     if (r.meta?.changes === 0) return;
     if (e.step === 0 && sc.issueCoupon) await this.issueCoupon(e.user_id, sc.issueCoupon);
     try {

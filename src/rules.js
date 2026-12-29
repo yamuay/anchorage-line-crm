@@ -1,4 +1,5 @@
 // IF-THEN 自動化ルール：「ボタンを押した／タグが付いた／リンクを踏んだ」ら「タグを付け外し・シナリオ開始・メッセージ送信」
+import { isStopped } from './stop.js';
 import { InputError } from './broadcast.js';
 import { esc } from './html.js';
 
@@ -38,7 +39,7 @@ export async function runRules(engine, userId, trigger, value, depth = 0) {
       await engine.log(userId, 'rule', `#${r.id} ${r.name}`);
       if (a.text) {
         const u = await engine.getUser(userId);
-        if (u && !u.blocked) await engine.sendPush(userId, await engine.render(u, [{ type: 'text', text: a.text }]), 'scenario');
+        if (u && !u.blocked && !(await isStopped(engine.db))) await engine.sendPush(userId, await engine.render(u, [{ type: 'text', text: a.text }]), 'scenario');
       }
       await engine.applyActions(userId, { tagsAdd: a.tagsAdd, tagsRemove: a.tagsRemove, start: a.start }, depth + 1);
     } catch (e) { await engine.log(userId, 'error', `ルール#${r.id}: ${e.message}`); }

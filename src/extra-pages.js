@@ -5,6 +5,7 @@ import { KEYWORDS, STORES } from './config/content.js';
 import { loadScenarios } from './scenarios.js';
 import { addLink } from './links.js';
 import { addStaff, nextLogin, resetStaff, sendLogin, setNotify, staffCandidates, withIcons } from './staff.js';
+import { setDelivery, stopStatus } from './stop.js';
 import { canPartial, keywordRules, monthly, saveKeyword } from './extras.js';
 
 const fmt = (ms) => (ms ? new Date(ms + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16) : '');
@@ -25,6 +26,14 @@ export async function changeSettings(engine, form) {
     if (form.op === 'template_delete') { await db.prepare('DELETE FROM templates WHERE id=?').bind(id).run(); return { flash: '定型文を削除しました。' }; }
     if (form.op === 'keyword_save') { await saveKeyword(db, form, now); return { flash: 'キーワードを保存しました。' }; }
     if (form.op === 'keyword_delete') { await db.prepare('DELETE FROM keyword_rules WHERE keyword=?').bind(form.keyword || '').run(); return { flash: 'キーワードを削除しました。' }; }
+    if (form.op === 'delivery' && ['stop', 'go'].includes(form.to)) {
+      // 切替で入れた「保留」が残ったまま再開すると、新しい人だけが動き、移した人が止まったままになる（STEP-016 A4 指摘6）
+      // 切替のデータを入れたあとは、最後の差分（last-users.sql）が終わるまで再開しない
+      if (form.to === 'go' && await db.prepare("SELECT 1 FROM flags WHERE name='cutover' AND NOT EXISTS (SELECT 1 FROM flags WHERE name='cutover_done')").first()) return { flash: '切替の最後の差分がまだ終わっていないため、再開していません。担当のClaudeに確かめてもらってください。' };
+      if (form.to === 'go') { const { held } = await stopStatus(db); if (held) return { flash: `切替の「保留」が ${held}件残っているため、再開していません。担当のClaudeに、保留の解除（4-start.sql）を確かめてもらってください。` }; }
+      await setDelivery(db, form.to === 'stop'); await engine.log(null, 'delivery', form.to);
+      return { flash: form.to === 'stop' ? '配信をすべて止めました。' : '配信を再開しました。' };
+    }
     if (form.op === 'staff_add') return { flash: 'スタッフを追加しました。', issued: await addStaff(db, form, now) };
     if (form.op === 'staff_reset') return { flash: '新しいパスワードを作りました。', issued: await resetStaff(db, id) };
     if (form.op === 'staff_notify') return { flash: await setNotify(db, id, form.on === '1') };
@@ -34,14 +43,20 @@ export async function changeSettings(engine, form) {
   } catch (e) { if (e instanceof InputError) return { flash: e.message }; throw e; }
 }
 
-// Webhookの切り戻し手順（詳しくは docs/webhook-failover.md）
-const FAILOVER = `<h3 id="failover">Webhookの切り戻し（目安15分）</h3>
-  <div class="card"><p class="small">アンカレ・ステップが応答しない・配信が止まったときに、LINEの受け口をプロラインへ戻す手順です。プロラインを解約するまで使えます。担当：オーナー（Ryota）。</p>
-  <ol><li>LINE Developers で本番チャネル（@anchoragekick）を開き、「Messaging API設定」の Webhook URL を、控えておいたプロラインのURLに書き換えて「更新」→「検証」（成功を確認）</li>
-  <li>プロラインで、止めていたシナリオのメッセージを「稼働中」に戻す（戻すと、止まっていた人にそのメッセージが送られる点に注意）</li>
+// 配信をまとめて止めるスイッチと、Webhookの切り戻し手順（詳しくは docs/webhook-failover.md）
+const failover = (st, S) => `<h3 id="failover">配信の停止と、Webhookの切り戻し（目安15分）</h3>
+  <div class="card"><b>配信：${st.stopped ? '停止中' : '動いています'}</b>
+  <p class="small">送信待ちのシナリオ ${st.waiting}件${st.held ? ` ／ 切替の保留 ${st.held}件` : ''} ／ 送信中・予約中の一斉配信 ${st.broadcasts}件 ／ 一斉配信の結果を待っている人 ${st.moving}人 ／ 1人あての予約返信 ${st.replies}件</p>
+  ${st.stopped ? post(`${S}#failover`, { op: 'delivery', to: 'go' }, '<button>配信を再開する</button>', '止めていた間に時刻が過ぎたものは、再開するとすぐに送られます。プロラインに戻していたときは押さないでください。再開しますか？') : post(`${S}#failover`, { op: 'delivery', to: 'stop' }, '<button>配信をすべて止める</button>', 'シナリオと一斉配信をすべて止めます。止めますか？')}
+  <p class="small">止まるもの：シナリオ、一斉配信、IF-THENルールのメッセージ。止まらないもの：お客様への自動返信、スタッフの返信、1人あての予約返信、新着通知。止めても、続きの位置と予約の時刻は残ります。</p></div>
+  <div class="card"><p class="small">アンカレ・ステップが応答しない・二重に届くなどのときに、LINEの受け口をプロラインへ戻す手順です。プロラインを解約するまで使えます。担当：オーナー（Ryota）。</p>
+  <ol><li>上の「配信をすべて止める」を押し、「停止中」と出ることを確かめる（二重に届くのを防ぐため、必ず最初に）</li>
+  <li>LINE Developers で本番チャネル（@anchoragekick）を開き、「Messaging API設定」の Webhook URL を、控えておいたプロラインのURLに書き換えて「更新」→「検証」（成功を確認）</li>
+  <li>この画面を開き直し、「停止中」のままで、「一斉配信の結果を待っている人」が 0 人になったことを確かめる（シナリオとルールの分は、この数に入りません。15分以上たっても残るときは、届いたか分からない人として控え、次へ進みます。止める直前に送り始めたものは取り消せません）。1人あての予約返信は止まらないので、いらないものは友だちの画面で取り消す</li>
   <li>自分のLINEから本番アカウントに「こんにちは」を1通送り、プロラインの自動返信が届くことを確認</li>
-  <li>アンカレ・ステップ側の自動配信を止めるよう、担当のClaudeに依頼（二重送信を防ぐ）</li></ol>
-  <p class="small">詳しい手順：<a href="https://github.com/yamuay/anchorage-line-crm/blob/main/docs/webhook-failover.md" target="_blank" rel="noopener">docs/webhook-failover.md（GitHub・非公開）</a></p></div>`;
+  <li>担当のClaudeに、リッチメニューを元に戻すことを頼む。<b>止めてから15分以上たったら</b>、アンカレ・ステップから送った分と「送れたか分からない分」の一覧を頼む（早く作ると、止めた瞬間に動いていた分が入りません）</li>
+  <li>最後に、一覧を見て、通ごとに戻すかを決めてから、プロラインで「稼働中」に戻す。「送信済み」の人がいる通は、戻すとその人にもう一度届くことがあり、「不明」の人がいる通は、届いたかを確かめるまで「工事中」のままにする</li></ol>
+  <p class="small">この画面が開かないときの止め方と詳しい手順：<a href="https://github.com/yamuay/anchorage-line-crm/blob/main/docs/webhook-failover.md" target="_blank" rel="noopener">docs/webhook-failover.md（GitHub）</a></p></div>`;
 
 export async function settingsPage(engine, { flash, issued } = {}, { q = '', pick = '' } = {}) {
   const { db, line } = engine;
@@ -56,7 +71,7 @@ export async function settingsPage(engine, { flash, issued } = {}, { q = '', pic
   const tForm = (t = {}) => post(S, { op: 'template_save', id: t.id || '' }, `<p><input name="title" maxlength="100" placeholder="名前（例：体験の持ち物）" value="${esc(t.title)}" style="width:60%"></p><textarea name="body" maxlength="4500" placeholder="本文。[[name]] はお名前、[[store]] は店舗名に変わります">${esc(t.body)}</textarea><button>保存</button>`);
   const match = (v) => `<select name="match"><option value="exact"${v === 'exact' ? ' selected' : ''}>完全一致</option><option value="partial"${v === 'partial' ? ' selected' : ''}>部分一致</option></select>`;
   return `${flash ? `<p class="flash">${esc(flash)}</p>` : ''}
-    <h2>設定</h2><p><a href="#templates">返信の定型文</a> ／ <a href="#keywords">キーワード応答</a> ／ <a href="#staff">スタッフ</a> ／ <a href="#failover">Webhookの切り戻し</a></p>
+    <h2>設定</h2><p><a href="#templates">返信の定型文</a> ／ <a href="#keywords">キーワード応答</a> ／ <a href="#staff">スタッフ</a> ／ <a href="#failover">配信の停止と切り戻し</a></p>
     <h3 id="templates">返信の定型文</h3><p class="small">友だちの画面の返信欄で選べます。</p>
     ${templates.map((t) => `<details class="card"><summary>${esc(t.title)}</summary>${tForm(t)} ${post(S, { op: 'template_delete', id: t.id }, '<button class="sub">削除</button>', 'この定型文を削除しますか？')}</details>`).join('')}
     <div class="card"><b>追加</b>${tForm()}</div>
@@ -73,7 +88,7 @@ export async function settingsPage(engine, { flash, issued } = {}, { q = '', pic
       <p class="small">${q ? `「${esc(q)}」の検索結果（20人まで）` : '「スタッフ」タグが付いている人（20人まで）'}</p>
       <table>${found.map((u) => `<tr><td style="width:44px">${u.icon ? `<img src="${esc(u.icon)}" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" style="border-radius:50%">` : ''}</td><td>${esc(u.display_name || '(名前なし)')}<br><span class="small">${esc(STORES[u.store]?.name || '')}</span></td><td>${u.login ? `追加済み（${esc(u.login)}）` : `<a class="btn" href="${S}?pick=${esc(u.user_id)}#staff">選ぶ</a>`}</td></tr>`).join('') || `<tr><td>${q ? '見つかりませんでした。LINEの表示名の一部で探してください。' : 'まだいません。名前で検索してください。'}</td></tr>`}</table></div>`}
     <details class="card"><summary>友だちにいない人を追加</summary>${post(`${S}#staff`, { op: 'staff_add' }, `${fields('', next)}<p>${roles} <button>追加する</button></p>`)}</details>
-    ${FAILOVER}`;
+    ${failover(await stopStatus(db), S)}`;
 }
 
 export async function linksPage(db, env, url, me, flash) {

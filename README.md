@@ -7,6 +7,31 @@
 Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用のCRMです。
 プロラインで「いま稼働している運用」だけを移しています（内容は `src/config/` を参照）。
 
+## プロライン解約ゲート
+2027-01-06（水）午前に本番の Webhook を切り替え、**次の 6 つがすべて PASS になってから**、Ryota がプロラインを解約します（期限 2027-01-13。次の請求は 1/14）。手順は `docs/cutover-guide.md` の 4。
+
+| # | 条件 | 確かめ方 | 結果 |
+|---|---|---|---|
+| 1 | トーク履歴のインポートが完了している | `docs/cutover-guide.md`「履歴の取り込みの完了の判定」（456 / 456、227,798 件、失敗 0） | NOT RUN |
+| 2 | 切替のドライラン、または当日の手順 2 で、友だち・タグ・held の登録（配信途中の人）を抜き取りで照合した（10 件以上） | `docs/cutover-rehearsal.md` の 4 | NOT RUN |
+| 3 | 画像・動画の「プロラインからコピー」が完了している | 管理画面「画像・動画」。トーク内の画像は、取得できないものを除いてすべて | NOT RUN |
+| 4 | Webhook を切り替え、本番アカウントで検証の 1 通が届いた | `docs/cutover-guide.md` の 2 の手順 5・6 | NOT RUN |
+| 5 | Ryota が `docs/webhook-failover.md` を読み、15 分で戻せる | Ryota が判断する | NOT RUN |
+| 6 | 店舗の入会 QR が `https://step.anchorage.asia/j/{店舗}` になっている（掲示の差し替えは Ryota） | `docs/legacy-line-urls.md` | NOT RUN |
+
+結果は、確かめた日付と証拠を添えて、この表を書き換えます。
+
+### 切替の文書
+| 文書 | 使うとき |
+|---|---|
+| `docs/cutover-guide.md` | 準備・当日・確認・解約の手順（本体） |
+| `docs/cutover-rehearsal.md` | 1/4〜1/5 の予行と、件数の照合 |
+| `docs/acceptance-test-line.md` | テスト用 LINE での確認（印刷用） |
+| `docs/webhook-failover.md` | 問題が出たときに 15 分で戻す（「配信をすべて止める」の使い方） |
+| `docs/legacy-line-urls.md` | 古い友だち追加 URL の一覧と、正しい URL |
+| `docs/deploy-step-014.md` | 返信の添付（反映ずみ）の記録と止め方 |
+| `docs/pre-cutover-audit-2026-12-29.md` | 切替前の監査 |
+
 ## できること
 - 友だち追加・ブロック・ブロック解除の記録、タグ、店舗、会員状態
 - ステップ配信（シナリオ14本、待ち時間・配信時刻・次シナリオへの自動移動）
@@ -33,7 +58,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 | `src/config/richmenus.js` | リッチメニューのキーとタブ切替先 |
 | `src/engine.js` | ステップ配信・アクションの処理 |
 | `src/admin.js` | 管理画面 |
-| `scripts/` | リッチメニューのコピー、既定メニュー切替、画像/動画のコピー |
+| `scripts/` | リッチメニューのコピー、既定メニュー切替、画像/動画のコピー、プロラインの書き出し（`export-proline.browser.js`）、切替用の SQL の作成（`cutover.mjs`）、取り込みの照合（`check-import.mjs`） |
 | `test/` | 自動テスト（`npm test`） |
 
 ## セットアップ手順
@@ -46,13 +71,13 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
    npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
    npx wrangler secret put ADMIN_PASSWORD
    ```
-3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy` → 表示された `https://anchorage-line-crm.xxxx.workers.dev` を控える
+3. 新しい `migrations/` のうち、まだ流していないものを先に流す（1つずつ `npx wrangler d1 execute anchorage-line-crm --remote --file=migrations/…`）。それから `npm run deploy`
 4. リッチメニューをコピー
    ```
    LINE_CHANNEL_ACCESS_TOKEN=... node scripts/setup-richmenus.mjs > richmenus.sql
    npx wrangler d1 execute anchorage-line-crm --remote --file=richmenus.sql
    ```
-5. LINE Developers の Webhook URL を `https://…workers.dev/webhook` にして「Webhookの利用」をオン
+5. LINE Developers（**テスト用のチャネル**。本番は 2027-01-06 の朝まで変えない）の Webhook URL を `https://step.anchorage.asia/webhook` にして「Webhookの利用」をオン
 6. 管理画面の「画像・動画」で「プロラインからまとめてコピー」を押す（R2バケット `anchorage-line-media` は作成済み。プロライン解約前に必ず実行）
 
 ### 返信・予約送信の添付（STEP-014、migration 0012）を反映する・止めるとき
@@ -81,7 +106,7 @@ Webhookは1チャネルに1つなので、本番と並行運用はできませ�
 - 入会申込QRは新しいURLになるため、店舗の掲示物の差し替えが必要です
 
 ## 変更履歴の管理
-- 非公開リポジトリ：https://github.com/yamuay/anchorage-line-crm （ブランチ `main`）
+- 公開リポジトリ（秘密情報とお客様の情報は入れない）：https://github.com/yamuay/anchorage-line-crm （ブランチ `main`）
 - 変更は作業ブランチで行い、テスト（`npm test`）に通してから PR にします。`main` には PR のマージでだけ入れます（2026-12-20 から）。
 - トークン、パスワード、お客様の情報、プロラインの書き出しデータはコミットしません（`.gitignore` で除外）。
 - データベースの中身と画像・動画はCloudflareにあり、このリポジトリには入りません。

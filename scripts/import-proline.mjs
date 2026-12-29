@@ -1,6 +1,7 @@
 // プロラインの書き出しデータをCRMに取り込む
 //   集計だけ:    node scripts/import-proline.mjs <書き出し.json> --dry-run [--match import-data/match.json] [--objects 補足.json]
-//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする）
+//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする。何度でも付けられる。
+//     前の分が今回の書き出しに見つからないと止まる。止まったときにできる「<フォルダ>-lost.json」の 1 件ずつに理由を書き、--accept-lost でそのファイルを渡す）
 //   SQLを作る:   node scripts/import-proline.mjs <書き出し.json> --out import-data/sql [--match …]
 //   履歴だけを毎日少しずつ取り込む（無料プラン用）:
 //     1. node scripts/import-proline.mjs <書き出し.json> --chunks import-data/chunks --prefix 20261219 [--match …] [--objects …]
@@ -10,8 +11,9 @@
 // 個人情報を扱うため、画面には件数だけを出す。シナリオの登録やメッセージの送信はしない。
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
-import { join } from 'node:path';
-import { chunks, convertAll, toSql } from './lib/proline.mjs';
+import { dirname, join } from 'node:path';
+import { IMPORT_COLS } from '../src/importer.js';
+import { chunks, convertAll, freshMessages, timeOf, toSql } from './lib/proline.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
@@ -34,6 +36,7 @@ if (args.includes('--upload')) {
   const dir = opt('--upload'), bucket = opt('--bucket'), db = opt('--db');
   if (!dir || !bucket || !db || bucket.startsWith('--') || db.startsWith('--')) die('--upload <フォルダ> と --bucket <R2の名前> と --db <D1の名前> を指定してください');
   const list = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  if (!list.length) { console.log('増えた履歴はありません。アップロードも登録もしていません'); process.exit(0); }
   if (!args.includes('--yes')) die(`${bucket} に ${list.length} ファイルを置きます。実行するには --yes を付けてください`);
   const wr = (a) => new Promise((ok, ng) => execFile(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...a], (e) => (e ? ng(new Error(`wrangler ${a[0]} ${a[1]} に失敗しました`)) : ok())));
   const state = join(dir, 'uploaded.json'), sent = new Set(existsSync(state) ? JSON.parse(readFileSync(state, 'utf8')) : []);
@@ -86,11 +89,24 @@ console.log(JSON.stringify({
 if (chunkDir) {
   if (!/^\w+$/.test(prefix || '')) die('--prefix に書き出し日などの半角英数字を指定してください（例 20261219）');
   if (existsSync(chunkDir) && readdirSync(chunkDir).length) die(`${chunkDir} は空ではありません。別のフォルダを指定してください`);
-  mkdirSync(chunkDir, { recursive: true });
   const list = []; let size = 0;
-  const prev = new Set();
-  if (opt('--after')) for (const c of JSON.parse(readFileSync(join(opt('--after'), 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(opt('--after'), c.file), 'utf8'))) prev.add(row.at(-1));
-  const fresh = r.messages.filter((m) => !prev.has(m.ext_id));
+  const prev = [];
+  // --after は何度でも付けられる（前日に先に入れた分がある場合など）
+  for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.push(row);
+  const { fresh, lost } = freshMessages(r.messages, prev);
+  // 前に取り込んだ履歴が今回の書き出しに無い＝書き出しが欠けているおそれ。1 件ずつ理由を書いたものだけを --accept-lost で通す
+  const accepted = opt('--accept-lost') ? new Set(JSON.parse(readFileSync(opt('--accept-lost'), 'utf8')).filter((x) => String(x.理由 || '').trim()).map((x) => x.key)) : new Set();
+  const left = lost.filter((k) => !accepted.has(k)), lostFile = `${chunkDir.replace(/[\\/]+$/, '')}-lost.json`;
+  if (left.length) {
+    if (existsSync(lostFile)) die(`まだ理由の無いものが ${left.length} 件あります。${lostFile} に書き足すか、古ければ消してからやり直してください`);
+    mkdirSync(dirname(lostFile), { recursive: true });
+    writeFileSync(lostFile, JSON.stringify(lost.map((key) => ({ key, 理由: '' })), null, 1));
+    die(`前に取り込んだ履歴のうち ${left.length} 件が、今回の書き出しに見つかりません（消された・書き換わった・書き出しが欠けている）。取り込みのファイルは作っていません。${lostFile} の 1 件ずつに理由を書き、--accept-lost でそのファイルを渡してください`);
+  }
+  // 総件数が分からない部屋。前の履歴があれば「前の分が全部ある」ことだけは確かめてあるが、新着が全部あるかは分からない
+  const known = new Set(prev.map((row) => row[IMPORT_COLS.indexOf('ext_id')].split(':')[1])), unsure = { 初めての部屋: [], 前の分はある部屋: [] };
+  for (const id of data.unsure || []) unsure[known.has(String(id)) ? '前の分はある部屋' : '初めての部屋'].push(id);
+  mkdirSync(chunkDir, { recursive: true });
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;
     writeFileSync(join(chunkDir, name), c.json); size += Buffer.byteLength(c.json);
@@ -99,6 +115,13 @@ if (chunkDir) {
   writeFileSync(join(chunkDir, 'manifest.json'), JSON.stringify(list));
   writeFileSync(join(chunkDir, 'media.json'), JSON.stringify(Object.fromEntries(r.media), null, 1));
   console.log(`履歴 ${fresh.length}件を ${list.length}ファイル（${(size / 1e6).toFixed(1)}MB）に分けました`);
+  writeFileSync(join(chunkDir, 'unsure.json'), JSON.stringify(unsure));
+  // 画面と比べる人を選ぶ。初めての部屋は全員、前の分はある部屋は、履歴の多い3人と、最後の1通が新しい5人
+  const rooms = new Map(data.contacts.map((c) => { const t = (data.rooms?.[c.id] || []).map(timeOf).filter((x) => x != null); return [String(c.id), { id: c.id, 名前: c.displayName, 件数: t.length, 最初: t.reduce((a, b) => Math.min(a, b), Infinity), 最後: t.reduce((a, b) => Math.max(a, b), 0) }]; }));
+  const old = unsure.前の分はある部屋.map((id) => rooms.get(String(id))).filter(Boolean), jst = (x) => (Number.isFinite(x) && x ? new Date(x + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ') : null);
+  const pick = [...new Set([...unsure.初めての部屋.map((id) => rooms.get(String(id))).filter(Boolean), ...[...old].sort((a, b) => b.件数 - a.件数).slice(0, 3), ...[...old].sort((a, b) => b.最後 - a.最後).slice(0, 5)])];
+  writeFileSync(join(chunkDir, 'compare.json'), JSON.stringify(pick.map((x) => ({ ...x, 最初: jst(x.最初), 最後: jst(x.最後) })), null, 1));
+  console.log(`総件数で確かめられない部屋: 初めての部屋 ${unsure.初めての部屋.length}、前の分はある部屋 ${unsure.前の分はある部屋.length}。画面と比べる人: ${pick.length}（compare.json。名前と日時が入る）`);
 }
 if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);

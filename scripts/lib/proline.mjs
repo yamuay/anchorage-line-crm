@@ -25,6 +25,9 @@ export function parseJst(s) {
   return Date.UTC(y, mo - 1, d, h, mi, se || 0) - 9 * 3600e3;
 }
 
+// 履歴の日時。取り込み・動きがあった人・再開位置で、必ず同じ決め方を使う
+export const timeOf = (m) => parseJst(m.created_at) ?? parseJst(m.sended_at);
+
 // 届いたもの(in) / 送ったもの(out)。reply_to は 1=お客様から、0=スタッフの返信、なし=自動配信・自動応答
 // （#キーワードの発言はすべて 1、応答メッセージの文はすべて「なし」であることを実データで確認）
 export const directionOf = (m) => (m.reply_to === 1 || m.webhook_history_id ? 'in' : 'out');
@@ -38,7 +41,7 @@ function mediaOf(original, direction) {
   return { media_url: /^https:\/\//.test(url || '') ? url : null };
 }
 export function convertMessage(m, object = m.message_object) {
-  const at = parseJst(m.created_at) ?? parseJst(m.sended_at);
+  const at = timeOf(m);
   if (at == null) return null;
   const row = { direction: directionOf(m), kind: 'other', body: null, media_url: null, at };
   const content = typeof m.content === 'string' ? m.content : m.content == null ? '' : JSON.stringify(m.content);
@@ -162,6 +165,31 @@ export function* chunks(messages, { max = 500, bytes = 400_000 } = {}) {
     buf.push(s); size += n;
   }
   if (buf.length) yield { n: buf.length, json: `[${buf.join(',')}]` };
+}
+
+// 前に取り込んだ履歴（IMPORT_COLS の順の配列）に無いものだけを選ぶ。
+// 識別キーの末尾は「同じ秒の中の何番目か」なので、番号だけでは、後から増えた・並びが変わった履歴を取りちがえる。
+// 秒ごとに中身で前の分と組にし、残ったものに新しい番号を付ける。前の分にあって今回に無いものは、その識別キーを lost に入れる
+// （書き出しが欠けている・消された・書き換わったときに出る。1 件でもあれば、確かめるまで進まない）
+export function freshMessages(messages, prevRows) {
+  const second = (id) => id.slice(0, id.lastIndexOf(':')), nth = (id) => Number(id.slice(id.lastIndexOf(':') + 1));
+  // リッチ画像やカードの本文は、書き出し方で変わる（12/19 は中身の補足を別に取った）ので、種類だけを比べる。スタンプは番号まで比べる
+  const sig = (m) => JSON.stringify([m.direction, m.kind, ['text', 'sticker'].includes(m.kind) ? m.body ?? null : ['image', 'video'].includes(m.kind) ? m.media_url ?? null : null]);
+  const group = (list) => { const g = new Map(); for (const m of list) { const k = second(m.ext_id); if (!g.has(k)) g.set(k, []); g.get(k).push(m); } return g; };
+  const prev = group(new Map(prevRows.map((r) => [r[IMPORT_COLS.indexOf('ext_id')], r])).values().map((r) => Object.fromEntries(IMPORT_COLS.map((c, i) => [c, r[i]]))));
+  const now = group(messages), fresh = [];
+  const lost = [];
+  for (const [k, old] of prev) if (!now.has(k)) lost.push(...old.map((o) => o.ext_id));
+  for (const [k, list] of now) {
+    const old = prev.get(k);
+    if (!old) { fresh.push(...list); continue; }
+    const left = [...old];
+    const rest = list.filter((m) => { const i = left.findIndex((o) => sig(o) === sig(m)); if (i < 0) return true; left.splice(i, 1); return false; });
+    lost.push(...left.map((o) => o.ext_id));
+    let next = Math.max(...old.map((o) => nth(o.ext_id)));
+    for (const m of rest) fresh.push({ ...m, ext_id: `${k}:${++next}` });
+  }
+  return { fresh, lost };
 }
 
 // 名前での照合。両側で1人ずつだけのときに限って結び付ける
