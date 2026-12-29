@@ -223,12 +223,21 @@ test('切り戻しの今の位置: 朝のままの人は出さず、送った人
   add(6, '4', 0, 'cancelled'); add(6, '26', 1); // 送り終えて次へ移る。1 通目の記録が無い
   add(7, '4', 1, 'done'); add(7, '33', 0); add(8, '44', 19); await e.upsertUser(U(8), { blocked: 1 });
   await e.upsertUser(U(9), { display_name: 'n9', store: 'ohashi', member: 1 }); add(9, '4', 1); add(9, '30', 3); run(`UPDATE enrollments SET next_at=${t - 1} WHERE scenario='30'`); run(`INSERT INTO user_tags (user_id,tag) VALUES ('${U(9)}','大橋')`); // どちらも次は 33 番
+  add(10, '40', 0); await e.upsertUser(U(10), { display_name: 'n10', store: 'hakata', rich_menu: 'prospect_trial' }); run(`INSERT INTO user_tags (user_id,tag) VALUES ('${U(10)}','見込み客')`); // 入会の処理待ち
   const h = c.held[0]; run(`UPDATE enrollments SET step=step+1 WHERE user_id='${h.user_id}' AND scenario='${h.scenario}'`);
   const got = (await list()).map((x) => [x.user_id, x.プロラインですること.replace(/^(\d+番) \S+/, '$1'), x.理由, x.先に確かめること]);
   for (const x of [[U(5), '1番 を外して、1通目から', '外して続きから', ''], [U(5), '53番 を外して、2通目から', '外して続きから', ''], [U(6), '4番', '外す', ''], [U(6), '26番 を外して、33番を最初から', '外して続きから', '26番の1通目が届いたか確かめる'], [U(7), '4番', '外す', ''], [U(7), '33番 を外して、1通目から', '外して続きから', ''], [U(9), '30番 を外して、33番を最初から', '外して続きから', '30番の3通目が届いたか確かめる'], [U(9), '4番', '外す', '']]) assert.ok(got.some((y) => JSON.stringify(y) === JSON.stringify(x)), JSON.stringify([x, got]));
   assert.ok(got.some((x) => x[0] === U(8) && x[2] === 'ブロック中')); assert.ok(got.some((x) => x[0] === h.user_id && x[2] === '外して続きから' && x[3]));
-  assert.deepEqual([...new Set(got.map((x) => x[0]))].sort(), [h.user_id, U(5), U(6), U(7), U(8), U(9)].sort()); // 動きの無い人は出さない
+  assert.deepEqual([...new Set(got.map((x) => x[0]))].sort(), [h.user_id, U(5), U(6), U(7), U(8), U(9), U(10)].sort()); // 動きの無い人は出さない
   assert.deepEqual((await list()).filter((x) => x.user_id === U(9)).map((x) => [x.店舗, x.合わせるタグ]), [['大橋', '大橋'], ['大橋', '大橋']]);
+  assert.deepEqual((await list()).filter((x) => x.user_id === U(10)).map((x) => [x.プロラインですること.replace(/ .* を/, ' を'), x.店舗, x.合わせるタグ, x.合わせるメニュー]), [['40番 を外して、1通目から', '大橋', '入会の処理待ち（今のタグには合わせない）', 'store_ohashi']]);
+  // プロラインにだけ残っている配信（CRM が先に動かしたので、保留を入れなかった人）も出す
+  run(`DELETE FROM enrollments WHERE user_id='${h.user_id}'`); add(1, '26', 0); assert.equal(h.user_id, U(1));
+  assert.ok((await list()).some((x) => x.user_id === h.user_id && x.理由 === 'プロラインにだけ残る' && x.プロラインですること.startsWith(`${h.scenario}番`)));
+  // 止めてある次のシナリオは、自動では始めない。通を足した番号は、プロラインの番号も並べる
+  const sc = SCENARIOS['26'], ed = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000, scenarios: [{ id: '33', enabled: 0, rev: 1, data: null }, { id: '26', enabled: 1, rev: 1, data: JSON.stringify({ name: 'x', next: '33', start: {}, steps: [{ after: {}, messages: [] }, { ...sc.steps[0], base: 0 }] }) }] });
+  run(`UPDATE enrollments SET step=2 WHERE user_id='${U(6)}' AND scenario='26'`);
+  const six = (await DB.prepare(ed.files['state.sql']).all()).results.find((x) => x.user_id === U(6) && x.理由 === '外して続きから'); assert.match(six.プロラインですること, /止めているので/); assert.match(six.先に確かめること, /プロラインでは1通目/);
   assert.ok(readOnly(buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1, scenarios: [{ id: 'n1', enabled: 1, rev: 1, data: JSON.stringify({ name: 'Update;--', start: {}, steps: [{ after: {}, messages: [] }] }) }] }).files['state.sql']));
 });
 

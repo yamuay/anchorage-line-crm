@@ -71,6 +71,8 @@ node scripts/d1-check.mjs import-data/cutover-rehearsal2/state.sql
 
 **予行で作った `cutover-rehearsal/` の SQL は、当日に使いません。** 当日の最新の書き出しから作り直します。
 
+`check-last.sql`・`tried.sql`・`moved.sql`・`state.sql` は、予行ではまだ何も入れていないので、分かるのは**エラーなく動くことだけ**です。結果には「動いた」と書きます。中身の正しさは、作り物のデータのテスト（`npm test`）と手元の D1 で確かめたもので、本番のデータでは NOT RUN です。
+
 ## 4. 突き合わせの表
 
 「プロライン」は画面の表示、「CRM」は 3 で出た件数です。
