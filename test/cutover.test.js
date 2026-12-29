@@ -210,6 +210,27 @@ test('停止中に友だち追加して入会した人: 再開しても、会員
   }
 });
 
+test('ブロックの解除: 入会完了を待つ人は見込み客に戻さず、あいさつを待つ人に会員有無の質問を 2 回始めない', async () => {
+  for (const [join, want] of [['40', ['40']], [null, ['1']]]) {
+    const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, reply: async () => {}, push: async () => {}, linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) });
+    const ev = (type) => e.handleEvent({ type, source: { userId: U(5) }, replyToken: 'r' });
+    await ev('follow'); if (join) await e.enroll(U(5), join); const menu = (await e.getUser(U(5))).rich_menu; await ev('unfollow'); await ev('follow');
+    assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), want);
+    if (join) assert.equal((await e.getUser(U(5))).rich_menu, menu);
+  }
+});
+
+test('切り戻しの順番: 管理画面・手順書の本文・コマンド欄・切り戻しの文書で同じ', async () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), guide = read('docs/cutover-guide.md');
+  const parts = { 画面: read('src/extra-pages.js').split('<ol>')[1].split('</ol>')[0], 本文: guide.split('## 5. 元に戻す')[1].split('**「稼働中」に戻すと')[0].split('次の順番で戻します')[1].split('1. **あなた**')[1], コマンド欄: guide.split('### 元に戻すときのコマンド')[1].split('```')[1], 文書: read('docs/webhook-failover.md').split('## 手順')[1].split('### 止まるもの')[0] };
+  for (const [name, text] of Object.entries(parts)) {
+    let at = -1;
+    for (const step of ['配信をすべて止める', 'Webhook URL', '予約返信', 'こんにちは', 'メニュー', '15 ?分以上', '入会した人と店舗を答えた人だけを', '会員に移さ', '「稼働中」に戻', '残りの人']) {
+      const m = text.slice(at + 1).search(new RegExp(step)); assert.ok(m >= 0, `${name}: 「${step}」が無いか、順番がちがう`); at += 1 + m;
+    }
+  }
+});
+
 test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
   const dir = mkdtempSync(join(tmpdir(), 'match-')), w = (f, x) => { writeFileSync(join(dir, f), x); return join(dir, f); };
   const mock = w('m.mjs', `globalThis.setTimeout = (f) => queueMicrotask(f); globalThis.fetch = async (u) => { const p = String(u).split('/bot/')[1]; return p === 'info' ? Response.json({ premiumId: '@anchoragekick' }) : p.startsWith('followers') ? Response.json({ userIds: ['${U(1)}', '${U(8)}'] }) : Response.json({ displayName: 'x' }, { status: Number(process.env.ST) }); };`);

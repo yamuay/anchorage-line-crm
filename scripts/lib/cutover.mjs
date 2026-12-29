@@ -157,6 +157,7 @@ SELECT ${counts},
   (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
   (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
   (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
+  (SELECT group_concat(scenario||'番 '||n||'件','、') FROM (SELECT scenario, COUNT(*) AS n FROM enrollments WHERE status='cancelled' AND created_at>=${run} GROUP BY scenario ORDER BY scenario)) AS 止めたシナリオの内訳,
   (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
       // この回に入れた人だけを始める。last-users.sql が最後まで終わっていなければ、エラーで止まる
       '4-start.sql': `${guard}SELECT json(CASE WHEN ${done} THEN '{}' ELSE '最後の差分を流していません' END) AS 確認;\nUPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
