@@ -5,6 +5,7 @@
 //   2. 切り替え: node scripts/link-menus.mjs --apply <token> --users <users-menu.json> --ids <richmenus.sql> [--yes]
 //        users-menu.json は、切り替えの直前に CRM の D1 から書き出す（CRM がもう変えた人を、古いメニューに戻さないため）:
 //        node scripts/d1-check.mjs --save import-data/users-menu.json "SELECT user_id,rich_menu FROM users WHERE blocked=0 AND rich_menu IS NOT NULL"
+//      切り替えのあとの確認（読むだけ）: D1 をもう一度書き出し、--yes の代わりに --check を付ける。今も友だちの人に違いが残っていれば失敗で終わる
 //   3. 元に戻す: node scripts/link-menus.mjs --rollback <token> --original <Webhook を変える直前に読んだ original.json> [--yes]
 //   --yes がなければ件数だけを出して止まる
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -98,6 +99,11 @@ if (mode === '--apply') {
 }
 const total = groups.reduce((n, g) => n + g[1].length, 0);
 console.log(JSON.stringify({ 切り替える人: total, 個別の設定を外す人: unlink.length, リクエスト: groups.length, 既定のメニュー: defaultId ? '変える' : '外す' }));
+if (mode === '--apply' && args.includes('--check')) {
+  const rest = groups.flatMap((g) => g[1]), friends = rest.length ? new Set(await followers()) : new Set(), left = rest.filter((u) => friends.has(u)).length;
+  console.log(JSON.stringify({ 違いが残っている人: rest.length, うち今も友だちの人: left }));
+  process.exit(left ? 1 : 0);
+}
 if (!args.includes('--yes')) die('実行するには --yes を付けてください');
 let bad = 0;
 for (const [richMenuId, userIds] of groups) { const r = await api('POST', 'richmenu/bulk/link', { richMenuId, userIds }); if (r.status !== 202) { bad++; console.error(`一括リンクに失敗 ${r.status}（${userIds.length}人）`); } }

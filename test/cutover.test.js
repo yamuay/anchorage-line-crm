@@ -100,6 +100,9 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     const ids = w('ids.sql', keys.map((k, i) => `INSERT INTO richmenus (key, rich_menu_id) VALUES ('${k}', 'richmenu-${i + 1}');`).join('\n'));
     assert.deepEqual(go('--apply', '--users', w('u.json', [{ results: ['a', 'b'].map((user_id) => ({ user_id, rich_menu: keys[0] })) }]), '--ids', ids)[0], 'POST richmenu/bulk/link {"richMenuId":"richmenu-1","userIds":["b"]}');
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
+    // 切り替えのあとの確認は読むだけ。違う人が残れば失敗、その人がブロックしていれば成功
+    const chk = (env) => { w('log', ''); const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--apply', token, '--users', join(dir, 'u.json'), '--ids', ids, '--check'], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, ...env } }); assert.equal(readFileSync(join(dir, 'log'), 'utf8'), ''); return r.status; };
+    assert.deepEqual([chk({}), chk({ GONE: '1' })], [1, 0]);
     process.env.GONE = '1'; process.env.STUCK = '1'; const g = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/link-menus.mjs', '--rollback', token, '--original', join(dir, 'o.json'), '--yes'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }); delete process.env.GONE;
     assert.equal(g.status, 0, g.stdout + g.stderr); assert.match(g.stdout, /"外れていない人":1,"うち今も友だちの人":0/); // 残ったのがブロックした人だけなら、成功
     process.env.STUCK = '1'; go('--rollback', '--original', join(dir, 'o.json')); // 受け付けられても外れていなければ、失敗にする
@@ -158,4 +161,19 @@ test('確かめる人の一覧: 同じものが 50 人以上に出た一斉配�
   const d = { contacts: Object.keys(rooms).map((id, n) => ({ id, displayName: id, is_follow: true, profile_url: pic(n + 1), tags: [] })), rooms }, c = buildCutover(d, convertAll(d), { until, now: until + 1 });
   assert.deepEqual([c.late.map((x) => x.id), c.mass], [['c7'], [50]]);
   for (const l of Object.values(rooms)) l[1].content = 'A、回答ありがとうございます'; const b = buildCutover(d, convertAll(d), { until, now: until + 1 }); assert.deepEqual([b.late.length, b.mass], [50, []]); // ボタンへの答えは除かない
+});
+
+test('入会完了: 店舗やアクティブの質問に答えていない人にも、見込み客向けの配信を続けない', async () => {
+  for (const [q, done] of [['25', '40'], ['26', '37'], ['25', '41'], ['26', '42']]) {
+    assert.deepEqual(resumePoints([sent(q, 0, '2027-01-05T12:00'), sent(done, 0, '2027-01-06T08:30')], STOP).map((p) => p.scenario), [done]);
+    const DB = fakeD1(), e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, { calls: 0, push: async () => {}, linkMenu: async () => {} });
+    await e.upsertUser(U(1), {}); await e.enroll(U(1), q); await e.enroll(U(1), done);
+    assert.deepEqual((await DB.prepare("SELECT scenario FROM enrollments WHERE status='active'").all()).results.map((x) => x.scenario), [done]);
+  }
+});
+
+test('再開位置: まだ始まっていない人は、画面で先頭に足した通から始める', () => {
+  const d = { contacts: [data.contacts[0]], rooms: { a: [sent('4', 0, '2027-01-06T08:55')] } }, sc = SCENARIOS['44'], steps = [{ after: { d: 1, at: '18:00' }, messages: [{ type: 'text', text: '足した通' }] }, ...sc.steps.map((s, base) => ({ ...s, base }))];
+  const c = buildCutover(d, convertAll(d), { until: STOP, now: STOP + 1, scenarios: [{ id: '44', enabled: 1, rev: 1, data: JSON.stringify({ name: sc.name, start: sc.start, steps }) }] });
+  assert.equal(c.held.find((h) => h.scenario === '44').step, 0);
 });

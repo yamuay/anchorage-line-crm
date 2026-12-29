@@ -30,7 +30,8 @@ export function buildCutover(data, r, { until, from = until, idMap = {}, menus =
     if (!user_id) { noId++; continue; }
     for (const p of points) {
       const k = `${user_id} ${p.scenario}`;
-      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
+      // 0 はまだ始まっていない人。編集で先頭に足した通も送るので、位置を直さない
+      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: p.step && moved[p.scenario][p.step] }); }
     }
   }
   // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
