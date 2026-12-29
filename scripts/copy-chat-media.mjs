@@ -38,5 +38,5 @@ await Promise.all(Array.from({ length: check ? 16 : 4 }, async () => {
 }));
 rmSync(dir, { recursive: true, force: true });
 const why = {}; for (const [, e] of failed) why[e] = (why[e] || 0) + 1;
-console.log(JSON.stringify({ 対象: total, 成功: ok, 失敗: failed.length, 失敗の理由: why, 合計MB: Math.round(bytes / 1e6), 済みで省略: done.size ? done.size - 1 : 0 }));
+console.log(JSON.stringify({ 対象: total, 成功: ok, 失敗: failed.length, 失敗の理由: why, 合計MB: Math.round(bytes / 1e6), 済みで省略: done.size ? done.size - 1 : 0, 失敗した画像: failed.map(([id]) => id) }));
 process.exit(failed.length ? 1 : 0);

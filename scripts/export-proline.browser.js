@@ -5,7 +5,7 @@
 //   3. await exportProline.probe()  … 1 人分だけ読み、項目の名前と件数だけを表示する（中身は出さない）
 //   4. await exportProline.run()    … 全員分を読む。途中で止まったら、同じものをもう一度実行すると続きから進む
 //      （読んだものは画面のメモリにだけある。終わるまで、このタブを閉じたり更新したりしない）
-//   5. exportProline.save()         … proline-export-日付.json をダウンロードする（確認に通らないと止まる）
+//   5. exportProline.save()         … proline-export-日付-時刻.json をダウンロードする（確認に通らないと止まる）
 // 書き出しにはお客様の情報が入る。リポジトリや import-data/ の外に置かず、取り込みが終わったら消す。
 // 画面には件数だけを出す。2026-12-19 に使った API の記録から作り直したもので、実際の画面ではまだ試していない（STEP-016）。
 (() => {
@@ -122,6 +122,7 @@
       if (fresh) Object.assign(state, { contacts: null, rooms: {}, unsure: {} });
       state.failed = {}; state.settled = false;
       const list = async () => (await pages('/api/chat/contact/paginate')).map(contact);
+      if (!state.contacts) state.at = new Date().toISOString(); // 読み始めた時刻。保存し直しても変わらない
       state.contacts ??= await list();
       let n = 0;
       const read = async (queue) => {
@@ -143,6 +144,7 @@
         state.settled = !changed.length && next.length === before.size;
         state.contacts = next; const ids = new Set(next.map((c) => String(c.id)));
         for (const id of Object.keys(state.rooms)) if (!ids.has(id)) delete state.rooms[id];
+        for (const c of changed) delete state.rooms[c.id]; // 読み直しに失敗したとき、古い履歴を残さない
         if (changed.length) await read(changed);
       }
       const r = check(); r.かかった分 = Math.round((Date.now() - t0) / 6e3) / 10;
@@ -158,12 +160,12 @@
     // 大きいので、1 部屋ずつの部品をつないで書き出す
     parts() {
       const rooms = Object.entries(state.rooms);
-      return [`{"exported_at":${JSON.stringify(new Date().toISOString())},"unsure":${JSON.stringify(Object.keys(state.rooms).filter((id) => state.unsure[id]))},"contacts":${JSON.stringify(state.contacts)},"rooms":{`, ...rooms.map(([id, l], i) => `${i ? ',' : ''}${JSON.stringify(id)}:${JSON.stringify(l)}`), '}}'];
+      return [`{"exported_at":${JSON.stringify(state.at)},"unsure":${JSON.stringify(Object.keys(state.rooms).filter((id) => state.unsure[id]))},"contacts":${JSON.stringify(state.contacts)},"rooms":{`, ...rooms.map(([id, l], i) => `${i ? ',' : ''}${JSON.stringify(id)}:${JSON.stringify(l)}`), '}}'];
     },
     save({ force = false, sameCount } = {}) {
       const r = check({ sameCount });
       if (r.問題.length && !force) { console.error(`保存を止めました: ${r.問題.join(' ／ ')}`); return r; }
-      const a = document.createElement('a'), d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replaceAll('-', '');
+      const a = document.createElement('a'), d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replaceAll('-', '').replace('T', '-').replace(':', '');
       a.href = URL.createObjectURL(new Blob(exportProline.parts(), { type: 'application/json' })); a.download = `proline-export-${d}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
       return r;
     },

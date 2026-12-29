@@ -1,12 +1,12 @@
 // 切替当日のSQLを組み立てる（通信も書き込みもしない）
 import { directionOf, lineIdOf, timeOf, toSql } from './proline.mjs';
-import { resumePoints } from './resume.mjs';
+import { resumePoints, STEP_OF } from './resume.mjs';
 import { STORES } from '../../src/config/content.js';
 import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
 import { SWITCH_SQL } from '../../src/stop.js';
 import { RICH_MENUS } from '../../src/config/richmenus.js';
 
-export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now, first = null }) {
+export function buildCutover(data, r, { until, from = until, idMap = {}, menus = {}, scenarios = [], now, first = null }) {
   // プロラインの履歴から分かるのは「組み込みの何通目か」。画面で編集したシナリオは、編集後の位置に直す
   const edited = mergeScenarios(scenarios);
   const moved = Object.fromEntries(Object.keys(SCENARIOS).map((id) => [id, remapSteps(edited[id].steps.map((s) => s.base ?? null), SCENARIOS[id].steps.length)]));
@@ -24,19 +24,27 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
   let noId = 0;
   for (const c of data.contacts) {
     if (!c.is_follow) continue; // ブロック中の人には再開しない
-    const points = resumePoints(data.rooms?.[c.id] || [], until);
+    const points = resumePoints(data.rooms?.[c.id] || [], until, from);
     if (!points.length) continue;
     const user_id = lineIdOf(c.profile_url) || idMap[c.id];
     if (!user_id) { noId++; continue; }
     for (const p of points) {
       const k = `${user_id} ${p.scenario}`;
-      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: moved[p.scenario][p.step] }); }
+      // 0 はまだ始まっていない人。編集で先頭に足した通も送るので、位置を直さない
+      if (!seen.has(k)) { seen.add(k); held.push({ user_id, ...p, step: p.step && moved[p.scenario][p.step] }); }
     }
   }
-  // プロラインを止めたあと（止めた秒ちょうどを含む）に動きがあった人。再開位置の計算には入らないので、配信を始める前に1人ずつ確かめる
+  // 1人ずつ確かめる人。再開位置は「送ったシナリオの通」から決めるので、ボタンや申込みのあと、1 通目がまだの人は分からない（21 番は、店舗のボタンを押した日の 18:00 に始まる）。
+  // そのため、止め始めた日の前の日の 17:30（日本時間。前の日の 18:00 に送るはずだった分も見るため）からシナリオの通以外の動き（お客様から・ボタンへの答えなど）があった人、止め終わったあと（ちょうどを含む）に動きがあった人、履歴が 1 件も無い人（あいさつが届いていないおそれ）を、すべて出す
+  const DAY = 86400e3, JST = 9 * 3600e3, day = Math.floor((from + JST) / DAY) * DAY - JST - 6.5 * 3600e3;
+  // 一斉配信（同じものが 50 人以上に出ている）は「動き」に数えない。除いた数は画面に出す。ボタンへの答えは、同じ文が何人に出ていても除かない
+  const same = (m) => String(m.message_template_id ?? m.content ?? ''), many = {};
+  for (const c of data.contacts) for (const k of new Set((data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= day && directionOf(m) !== 'in' && !STEP_OF.has(m.message_template_id) && !String(m.content || '').includes('回答ありがとう')).map(same))) many[k] = (many[k] || 0) + 1;
+  const mass = Object.keys(many).filter((k) => k && many[k] >= 50);
   const late = data.contacts.filter((c) => c.is_follow).flatMap((c) => {
-    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < until));
-    return room.length ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
+    const room = (data.rooms?.[c.id] || []).filter((m) => timeOf(m) >= until || (timeOf(m) >= day && !STEP_OF.has(m.message_template_id) && (directionOf(m) === 'in' || !mass.includes(same(m))))), first = (data.rooms?.[c.id] || []).every((m) => !(timeOf(m) != null && timeOf(m) < from));
+    const none = !data.rooms?.[c.id]?.length;
+    return room.length || none ? [{ id: c.id, user_id: lineIdOf(c.profile_url) || idMap[c.id] || null, displayName: c.displayName, 新しい友だち: first, 履歴なし: none, 止め始める前だけ: !none && room.every((m) => timeOf(m) < from), プロラインからの予定: held.filter((h) => h.user_id === (lineIdOf(c.profile_url) || idMap[c.id])).map((h) => h.scenario).join('、'), 届いた数: room.filter((m) => directionOf(m) === 'in').length }] : [];
   });
   const t = Number(until), ID = /^U[0-9a-f]{32}$/;
   for (const h of held) if (!ID.test(h.user_id) || !Object.hasOwn(SCENARIOS, h.scenario) || !Number.isSafeInteger(h.step) || !Number.isSafeInteger(h.next_at)) throw new Error('再開する人の ID・シナリオ・位置に、正しくない値があります。照合のファイルを確かめてください');
@@ -73,15 +81,6 @@ WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_id=h.user_id AND u.blocked=0)
   const start = new Map();
   for (const h of [...(first?.held || []), ...held]) { const k = `${h.user_id} ${h.scenario}`; if (!start.has(k) || start.get(k).step > h.step) start.set(k, h); }
   const files = {
-    // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、理由の分からないもの 0、残った保留 0 でなければ再開しない
-    'check-start.sql': `WITH ${HELD}
-SELECT ${counts},
-  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
-  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
-  (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
-  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
-    // この回に入れた人だけを始める
-    '4-start.sql': `${guard}UPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
     // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM が送った・送ったかもしれない分の一覧。
     // 送る前に位置を進めるので、始めの位置から今の位置までのうち「送信済み」の記録が無い通は、すべて「不明」（処理が途中で切れた・応答や記録が無かった）。
     // 通は番号で比べる。「編集されたシナリオ」が 0 でないときは、番号がずれているので、この一覧だけで決めない
@@ -94,13 +93,13 @@ UNION SELECT e.user_id, e.scenario||'#'||n.i, '不明' FROM enrollments e LEFT J
   WHERE e.created_at>=${run} AND NOT EXISTS (SELECT 1 FROM events v WHERE v.user_id=e.user_id AND v.kind='sent' AND v.detail=e.scenario||'#'||n.i AND v.at>=e.created_at
     AND NOT EXISTS (SELECT 1 FROM enrollments x WHERE x.user_id=e.user_id AND x.scenario=e.scenario AND x.id>e.id AND x.created_at<=v.at))
 UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${run} AND detail LIKE '%#%:%'
-UNION SELECT user_id, 'ルール'||detail, '要確認' FROM events WHERE kind='rule' AND at>=${run}
+UNION SELECT user_id, 'ルール'||substr(detail,1,instr(detail||' ',' ')-1), '要確認' FROM events WHERE kind='rule' AND at>=${run}
 UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${run})
 SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集されたシナリオ FROM scenarios WHERE updated_at>=${run}) s LEFT JOIN tried t ON 1 ORDER BY t.結果, t.user_id;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
   };
-  const base = { users, held, late, noId, state, run, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
+  const base = { users, held, late, mass: mass.map((k) => many[k]), noId, state, run, off: Object.keys(edited).filter((id) => !edited[id].enabled) };
   if (users.some((u) => !ID.test(u.user_id))) throw new Error('友だちの ID に、正しくない値があります');
   if (first) {
     // 最後の差分。1 回目のあとに増えた人・変わった人（あとから LINE の ID と結び付いた人を含む）を直し、保留は 2 回目の内容で入れ直す
@@ -110,13 +109,14 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
     const look = [...new Set([...more.map((u) => u.user_id), ...first.held.map((h) => h.user_id), ...held.map((h) => h.user_id)])].filter((id) => state[id]);
     const people = [...look.map((id) => `('${id}',0)`), ...gone.map((id) => `('${id}',1)`)];
     const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
+    const done = `EXISTS (SELECT 1 FROM flags WHERE name='cutover_done' AND value='${now}')`;
     return { ...base, more, gone, files: {
       'last-users.sql': [
         guard,
         // 流せるのは、最後の差分のうち最初に流した 1 つだけ（同じファイルは何度でもよい）。配信を始めたあとも止める
         `INSERT OR IGNORE INTO flags (name,value) VALUES ('cutover_last','${now}');\n`,
         `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover_last' AND value='${now}') AND NOT EXISTS (SELECT 1 FROM enrollments WHERE status='active' AND created_at=${run}) THEN '{}' ELSE '別の最後の差分を流したか、もう始めています' END) AS 確認;\n`,
-        ...toSql({ users: more, tags: [], messages: [] }, run),
+        ...more.flatMap((u) => [...toSql({ users: [u], tags: [], messages: [] }, run)]),
         ...more.flatMap((u) => { const id = `'${u.user_id}'`, mine = `NOT ${touched(id)}`; return [
           ...JSON.parse(first.state[u.user_id] || '[0,0,0,[]]')[3].filter((x) => !tagsOf.get(u.user_id)?.has(x)).map((x) => `DELETE FROM user_tags WHERE user_id=${id} AND tag=${str(x)} AND ${mine};\n`),
           ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),
@@ -124,7 +124,7 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
         ]; }),
         // 1 回目の保留は、位置が変わった・続きが無くなった・結び付かなくなった人もいるので、いったん全部消して 2 回目の内容を入れる（手で止めたものは戻らない）
         `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')};\n`,
-        hold,
+        hold, `INSERT OR REPLACE INTO flags (name,value) VALUES ('cutover_done','${now}');\n`,
       ].join(''),
       // 1 人ずつ決める人（読むだけ）
       'check-last.sql': people.length ? `WITH ${HELD},
@@ -134,6 +134,17 @@ SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' E
   ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
   ${list('held', '')} AS プロラインの続き
 FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
+      // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、同じシナリオの重複 0、理由の分からないもの 0、位置がちがうもの 0、残った保留 0 でなければ再開しない
+      'check-start.sql': `WITH ${HELD}
+SELECT ${counts},
+  ${done} AS 最後の差分,
+  (SELECT COUNT(*) FROM (SELECT 1 FROM enrollments WHERE status IN ('held','active') GROUP BY user_id, scenario HAVING COUNT(*)>1)) AS 同じシナリオの重複,
+  (SELECT COUNT(*) FROM enrollments WHERE status='held') AS 残った保留,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at=${run}) AS 始まる,
+  (SELECT COUNT(*) FROM enrollments WHERE status='cancelled' AND created_at=${run}) AS 手で止めた,
+  (SELECT COUNT(*) FROM enrollments WHERE status='active' AND created_at<>${run}) AS CRMで始まったもの;\n`,
+      // この回に入れた人だけを始める。last-users.sql が最後まで終わっていなければ、エラーで止まる
+      '4-start.sql': `${guard}SELECT json(CASE WHEN ${done} THEN '{}' ELSE '最後の差分を流していません' END) AS 確認;\nUPDATE enrollments SET status='active' WHERE status='held' AND created_at=${run};\n`,
       ...files,
     } };
   }

@@ -28,6 +28,8 @@ export async function changeSettings(engine, form) {
     if (form.op === 'keyword_delete') { await db.prepare('DELETE FROM keyword_rules WHERE keyword=?').bind(form.keyword || '').run(); return { flash: 'キーワードを削除しました。' }; }
     if (form.op === 'delivery' && ['stop', 'go'].includes(form.to)) {
       // 切替で入れた「保留」が残ったまま再開すると、新しい人だけが動き、移した人が止まったままになる（STEP-016 A4 指摘6）
+      // 切替のデータを入れたあとは、最後の差分（last-users.sql）が終わるまで再開しない
+      if (form.to === 'go' && await db.prepare("SELECT 1 FROM flags WHERE name='cutover' AND NOT EXISTS (SELECT 1 FROM flags WHERE name='cutover_done')").first()) return { flash: '切替の最後の差分がまだ終わっていないため、再開していません。担当のClaudeに確かめてもらってください。' };
       if (form.to === 'go') { const { held } = await stopStatus(db); if (held) return { flash: `切替の「保留」が ${held}件残っているため、再開していません。担当のClaudeに、保留の解除（4-start.sql）を確かめてもらってください。` }; }
       await setDelivery(db, form.to === 'stop'); await engine.log(null, 'delivery', form.to);
       return { flash: form.to === 'stop' ? '配信をすべて止めました。' : '配信を再開しました。' };
