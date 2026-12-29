@@ -96,6 +96,9 @@ test('配信の停止: 止めると、あとから始まったシナリオも一
     const page = await (await worker.fetch(new Request(`${B}/admin/settings`, { headers: auth }), e, ctx)).text();
     assert.match(page, /配信：停止中/); assert.match(page, /送信待ちのシナリオ 2件/);
     run("DELETE FROM enrollments WHERE user_id='U2'");
+    run("INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('U2','21',1,1,'held',1)");
+    assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /「保留」が 1件残っているため、再開していません[\s\S]*配信：停止中/);
+    run("DELETE FROM enrollments WHERE user_id='U2'");
     assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /配信：動いています/);
     await worker.scheduled({}, e, ctx); await settle();
     assert.equal((await all("SELECT step FROM enrollments"))[0].step, 4);
@@ -149,7 +152,13 @@ test('もう一度の切替: CRM とプロラインの違いを一覧にし、CR
   run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U[0]}','44',1,1,'active',1)`);
   const check = async () => Object.values(await e.DB.prepare(f['check.sql']).first());
   assert.deepEqual(await check(), [0, 3, 0, 1, 0, 1]);
+  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U[1]}','40',0,9,'active',2)`); // CRM で始まった入会は、引き継がれない続きとして出る
+  assert.deepEqual((await e.DB.prepare(f['0-carry.sql']).all()).results.map((r) => [r.user_id, r.scenario]), [[U[1], '40']]);
   run(f['stop.sql']); run(f['1-again.sql']); run(f['2-users.sql']); run(f['3-held.sql']); assert.deepEqual(await check(), [1, 3, 3, 0, 0, 0]);
+  const start = async () => Object.values(await e.DB.prepare(f['check-start.sql']).first()); assert.deepEqual(await start(), [1, 3, 0, 0, 3, 0]);
+  run(`UPDATE enrollments SET status='cancelled' WHERE status='held' AND user_id='${U[0]}'`); run(f['4-start.sql']); assert.deepEqual(await start(), [1, 0, 2, 1, 3, 0]);
+  // 当日の 2 回目は、増えた友だちだけを足す
+  const two = buildCutover(d, conv, { until, now, known: U.slice(0, 2) }).files; assert.deepEqual(Object.keys(two), ['new-users.sql']); assert.ok(two['new-users.sql'].includes(U[2]) && !two['new-users.sql'].includes(U[0]));
   assert.deepEqual(Object.values(await e.DB.prepare(none()['check.sql']).first()).slice(1, 3), [0, 0]);
 });
 
@@ -158,10 +167,10 @@ test('切り戻しの一覧: 送信済みと、進めたのに記録が無い・
   const d = { contacts: U.map((u, i) => ({ id: `c${i}`, is_follow: true, profile_url: `https://x/image_${u}.png`, tags: [] })), rooms: Object.fromEntries(U.map((_, i) => [`c${i}`, [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/05 18:01:00' }]])) };
   const f = buildCutover(d, convertAll(d), { until, now }).files, t = now + 9e6; run(f['2-users.sql']); run(f['3-held.sql']); run(f['4-start.sql']);
   assert.equal((await e.DB.prepare(f['tried.sql']).all()).results.length, 0);
-  run(`UPDATE enrollments SET step=3 WHERE user_id<>'${U[2]}'`);
-  run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U[0]}','sent','44#3',${t}),('${U[2]}','error','33#1: timeout',${t}),('${U[2]}','sent','44#1',1)`);
+  run(`UPDATE enrollments SET step=4 WHERE user_id<>'${U[2]}'`);
+  run(`INSERT INTO events (user_id,kind,detail,at) VALUES ('${U[0]}','sent','44#3',${t}),('${U[0]}','sent','44#4',${t}),('${U[1]}','sent','44#4',${t}),('${U[2]}','error','33#1: timeout',${t}),('${U[2]}','sent','44#1',1)`);
   run(`INSERT INTO broadcasts (id,status,title,bubbles,target,created_at,updated_at) VALUES (9,'done','x','[]','all',1,${t})`); run(`INSERT INTO broadcast_recipients (broadcast_id,user_id,status) VALUES (9,'${U[0]}',3),(9,'${U[1]}',2)`);
-  assert.deepEqual((await e.DB.prepare(f['tried.sql']).all()).results.map((r) => Object.values(r).join()).sort(), [`${U[0]},44#3,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].sort());
+  assert.deepEqual((await e.DB.prepare(f['tried.sql']).all()).results.map((r) => Object.values(r).join()).sort(), [`${U[0]},44#3,送信済み`, `${U[0]},44#4,送信済み`, `${U[1]},44#4,送信済み`, `${U[0]},一斉配信 9,不明`, `${U[1]},44#3,不明`, `${U[2]},33#1: timeout,不明`].sort());
 });
 
 test('増えた履歴のファイル: 前の分が欠けていれば止まり、理由を書いた分だけ通す。確かめられない部屋を控える', () => {
@@ -175,7 +184,7 @@ test('増えた履歴のファイル: 前の分が欠けていれば止まり、
     assert.equal(go('two', ...after), 1); const l = JSON.parse(readFileSync(lost, 'utf8')); assert.equal(l.length, 1);
     assert.equal(go('two', ...after, '--accept-lost', lost), 1); // 理由がまだ無い
     writeFileSync(lost, JSON.stringify([{ ...l[0], 理由: 'お客様が取り消した' }])); assert.equal(go('two', ...after, '--accept-lost', lost), 0);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'two', 'unsure.json'), 'utf8')), ['n']);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'two', 'unsure.json'), 'utf8')), { 初めての部屋: ['n'], 前の分はある部屋: ['a'] });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -201,7 +210,7 @@ test('書き出し: 全ページを読み、取り込みにそのまま使える
     const r = await x.run(); assert.deepEqual(r.問題, []); assert.equal(r.件数.履歴, 6);
     const text = x.parts().join(''), data = JSON.parse(text), c = convertAll(data);
     assert.ok(!text.includes('secret')); assert.equal(typeof data.rooms.c1[1].message_object, 'string');
-    assert.equal(data.unsure.length, o.roomsIgnorePage ? 3 : 0); assert.equal(c.users.length, 3); assert.equal(c.messages.length, 6); assert.equal(c.users[0].store, 'ohashi'); assert.equal(c.users[2].blocked, 1);
+    assert.equal(data.unsure.length, 3); assert.equal(c.users.length, 3); assert.equal(c.messages.length, 6); assert.equal(c.users[0].store, 'ohashi'); assert.equal(c.users[2].blocked, 1);
   });
 });
 
@@ -234,6 +243,7 @@ test('書き出し: 欠けたまま終わったとみなさない（同じペー
   ]) assert.match((await issues(rooms(f)))[0], /履歴を読めていない人が 3 人/);
   assert.match((await issues(rooms(() => Response.json({ data: [] }))))[0], /履歴が 0 件/);
   await browser(rooms(() => new Response('<html>login</html>')), async (x) => { await assert.rejects(x.run(), /ログインが切れて/); });
+  assert.match((await issues(rooms(() => Response.json({ data: Array.from({ length: 20 }, (_, i) => ({ ...three[0], content: `${i}` })) }))))[0], /20 件ちょうどの部屋が 3 つ/); // 上限で切れている疑い
   // 読んでいる間に友だちが増えたら、その人の履歴も読む
   let added = false; const base = site(), list = () => [...contacts, ...(added ? [{ ...contacts[0], id: 'c4', profile_url: `https://x/image_${id(4)}.png` }] : [])];
   await browser((u) => {
