@@ -3,6 +3,7 @@ import { STORES } from './config/content.js';
 import { loadScenarios } from './scenarios.js';
 import { checkSendAt } from './extras.js';
 import { trackBubbles } from './links.js';
+import { RUNNING, isStopped } from './stop.js';
 
 export const MAX_BUBBLES = 5, MAX_TEXT = 4500;
 export const FIELDS = { '[[name]]': '名前（〇〇さん）', '[[store]]': '店舗名', '[[coupon:trial]]': '無料体験クーポンのURL', '[[coupon:join]]': '入会特典クーポンのURL' };
@@ -130,6 +131,7 @@ export async function createBroadcast(db, { target, bubbles, title, nonce, count
   const t = resolveTarget(target), sendAt = at ? checkSendAt(at, now) : null, tracking = await cleanTrack(db, track);
   if (confirm !== true) bad('確認のチェックを入れてください。');
   if (!/^[\w-]{16,64}$/.test(nonce || '')) bad('画面を開き直してください。');
+  if (await isStopped(db)) bad('いま配信をすべて止めています。「設定」の「配信の停止」で再開してから送ってください。');
   const list = cleanBubbles(bubbles);
   const before = await db.prepare('SELECT id FROM broadcasts WHERE nonce=?').bind(nonce).first();
   if (before) return before.id; // 二度押し
@@ -147,17 +149,17 @@ export async function createBroadcast(db, { target, bubbles, title, nonce, count
 async function startBroadcast(db, id, now, publicUrl) {
   const b = await db.prepare("SELECT * FROM broadcasts WHERE id=? AND status IN ('preparing','scheduled')").bind(id).first();
   if (!b) return;
-  const t = resolveTarget(b.target), track = b.track ? JSON.parse(b.track) : null, still = 'EXISTS (SELECT 1 FROM broadcasts WHERE id=? AND status=?)';
+  const t = resolveTarget(b.target), track = b.track ? JSON.parse(b.track) : null, still = `EXISTS (SELECT 1 FROM broadcasts WHERE id=? AND status=?) AND ${RUNNING}`;
   const { list, links } = track ? trackBubbles(JSON.parse(b.bubbles), track, publicUrl) : { list: JSON.parse(b.bubbles), links: [] };
   await db.batch([
     db.prepare(`INSERT OR IGNORE INTO broadcast_recipients (broadcast_id,user_id) SELECT ?, user_id FROM users WHERE ${t.where} AND ${still}`).bind(id, ...t.binds, id, b.status),
     ...links.map((l) => db.prepare(`INSERT INTO links (code,url,broadcast_id,tag,scenario,created_at) SELECT ?,?,?,?,?,? WHERE ${still}`).bind(l.code, l.url, id, track.tag, track.scenario, now, id, b.status)),
-    db.prepare("UPDATE broadcasts SET status='sending', bubbles=?, updated_at=?, total=(SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=?) WHERE id=? AND status=?").bind(JSON.stringify(list), now, id, id, b.status),
+    db.prepare(`UPDATE broadcasts SET status='sending', bubbles=?, updated_at=?, total=(SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=?) WHERE id=? AND status=? AND ${RUNNING}`).bind(JSON.stringify(list), now, id, id, b.status),
   ]);
 }
 // 定期実行：予約の時刻が来た一斉配信を始める
 export async function startDue(engine) {
-  const b = await engine.db.prepare("SELECT id FROM broadcasts WHERE status='scheduled' AND send_at<=? ORDER BY send_at LIMIT 1").bind(engine.now()).first();
+  const b = await engine.db.prepare(`SELECT id FROM broadcasts WHERE status='scheduled' AND send_at<=? AND ${RUNNING} ORDER BY send_at LIMIT 1`).bind(engine.now()).first();
   if (b) await startBroadcast(engine.db, b.id, engine.now(), engine.publicUrl);
 }
 
@@ -172,7 +174,7 @@ export async function progress(db, id) {
 // 1回分だけ送る。画面からの繰り返しと定期実行が同時に動いても、同じ人を二度取らない
 export async function runBroadcast(engine, id) {
   const { db, line } = engine;
-  const b = await db.prepare("SELECT * FROM broadcasts WHERE id=? AND status='sending'").bind(id).first();
+  const b = await db.prepare(`SELECT * FROM broadcasts WHERE id=? AND status='sending' AND ${RUNNING}`).bind(id).first();
   if (!b) return false;
   const list = JSON.parse(b.bubbles);
   const coupon = uses(list, /\[\[coupon:/), each = coupon || uses(list, /\[\[(name\]\]|link:)/), byStore = uses(list, /\[\[store\]\]/);
@@ -181,11 +183,12 @@ export async function runBroadcast(engine, id) {
   const limit = each ? Math.min(left, coupon ? PER_RUN_COUPON : PER_RUN) : 500;
   const mark = (ids, status) => db.prepare('UPDATE broadcast_recipients SET status=? WHERE broadcast_id=? AND user_id IN (SELECT value FROM json_each(?))').bind(status, id, JSON.stringify(ids)).run();
   await db.prepare('UPDATE broadcast_recipients SET status=4 WHERE broadcast_id=? AND status=0 AND user_id IN (SELECT user_id FROM users WHERE blocked=1)').bind(id).run();
-  // 先に「送信中」にしてから送る（途中で止まっても二重に送らない）
-  const ids = (await db.prepare('UPDATE broadcast_recipients SET status=1 WHERE broadcast_id=? AND status=0 AND user_id IN (SELECT user_id FROM broadcast_recipients WHERE broadcast_id=? AND status=0 LIMIT ?) RETURNING user_id')
-    .bind(id, id, limit).all()).results.map((r) => r.user_id);
+  // 先に「送信中」にしてから送る（途中で止まっても二重に送らない）。一時停止・取消・全体の停止は、この SQL の中でもう一度確かめる
+  const ids = (await db.prepare(`UPDATE broadcast_recipients SET status=1 WHERE broadcast_id=? AND status=0 AND user_id IN (SELECT user_id FROM broadcast_recipients WHERE broadcast_id=? AND status=0 LIMIT ?)
+    AND EXISTS (SELECT 1 FROM broadcasts WHERE id=? AND status='sending') AND ${RUNNING} RETURNING user_id`)
+    .bind(id, id, limit, id).all()).results.map((r) => r.user_id);
   if (!ids.length) {
-    await db.prepare("UPDATE broadcasts SET status='done', updated_at=? WHERE id=? AND status='sending'").bind(engine.now(), id).run();
+    await db.prepare("UPDATE broadcasts SET status='done', updated_at=? WHERE id=? AND status='sending' AND NOT EXISTS (SELECT 1 FROM broadcast_recipients WHERE broadcast_id=? AND status=0)").bind(engine.now(), id, id).run();
     return false;
   }
   const users = (await db.prepare('SELECT rowid AS rid, user_id, display_name, store FROM users WHERE user_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).all()).results;
@@ -232,7 +235,7 @@ export async function runBroadcast(engine, id) {
 
 // 定期実行：画面を閉じた後の続きを送る。配信があれば true
 export async function runPending(engine) {
-  const b = await engine.db.prepare("SELECT id FROM broadcasts WHERE status='sending' ORDER BY id LIMIT 1").first();
+  const b = await engine.db.prepare(`SELECT id FROM broadcasts WHERE status='sending' AND ${RUNNING} ORDER BY id LIMIT 1`).first();
   if (!b) return false;
   for (let i = 0; i < 3 && (await runBroadcast(engine, b.id)); i++);
   return true;

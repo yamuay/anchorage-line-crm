@@ -27,7 +27,7 @@ Cloudflare Workers + D1 で動く、LINE公式アカウント @anchoragekick 用
 | `docs/cutover-guide.md` | 準備・当日・確認・解約の手順（本体） |
 | `docs/cutover-rehearsal.md` | 1/4〜1/5 の予行と、件数の照合 |
 | `docs/acceptance-test-line.md` | テスト用 LINE での確認（印刷用） |
-| `docs/webhook-failover.md` | 問題が出たときに 15 分で戻す |
+| `docs/webhook-failover.md` | 問題が出たときに 15 分で戻す（「配信をすべて止める」の使い方） |
 | `docs/legacy-line-urls.md` | 古い友だち追加 URL の一覧と、正しい URL |
 | `docs/deploy-step-014.md` | 返信の添付（反映ずみ）の記録と止め方 |
 | `docs/pre-cutover-audit-2026-12-29.md` | 切替前の監査 |
@@ -58,7 +58,7 @@ Workers・D1 とも無料枠に収まる想定（友だち約2,800人、配信�
 | `src/config/richmenus.js` | リッチメニューのキーとタブ切替先 |
 | `src/engine.js` | ステップ配信・アクションの処理 |
 | `src/admin.js` | 管理画面 |
-| `scripts/` | リッチメニューのコピー、既定メニュー切替、画像/動画のコピー、プロラインの書き出し（`export-proline.browser.js`）、切替用の SQL の作成（`cutover.mjs`） |
+| `scripts/` | リッチメニューのコピー、既定メニュー切替、画像/動画のコピー、プロラインの書き出し（`export-proline.browser.js`）、切替用の SQL の作成（`cutover.mjs`）、取り込みの照合（`check-import.mjs`） |
 | `test/` | 自動テスト（`npm test`） |
 
 ## セットアップ手順

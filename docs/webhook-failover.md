@@ -1,10 +1,12 @@
 # Webhook の切り戻し手順（目安 15 分）
 
-アンカレ・ステップに切り替えた後（2027-01-06 以降）、応答しない・配信が止まった・二重に届くなどの問題が出たときに、**本番の LINE の受け口をプロラインへ戻す**手順です。プロラインを解約するまで使えます（解約期限 2027-01-13）。管理画面の「設定」→「Webhookの切り戻し」からも辿れます。
+アンカレ・ステップに切り替えた後（2027-01-06 以降）、応答しない・配信が止まった・二重に届くなどの問題が出たときに、**本番の LINE の受け口をプロラインへ戻す**手順です。管理画面の「設定」→「配信の停止と切り戻し」にも同じ順番で載っています。
 
-- **担当**：オーナー（Ryota）。Cloudflare・LINE Developers・プロラインの管理画面にログインできる人。Claude がいなくてもできます（リッチメニューを戻す部分だけは Claude）
+- **使える時期**：切替（1/6）のあとから、プロラインの解約（期限 1/13）まで。**切替の前は本番の Webhook を変えません。解約した後は、プロラインには戻せません**
+- **担当**：オーナー（Ryota）。Cloudflare・LINE Developers・プロラインの管理画面にログインできる人。Claude がいなくてもできます（リッチメニューを戻す部分と、送った分の一覧だけは Claude）
 - **所要時間**：約 15 分（プロラインの「稼働中」への戻しは 45 通あり、さらに 30〜40 分の見込み。急がなくてよい）
 - **事前に控えておくもの**：切り替え前の本番 Webhook URL（プロラインのもの）。切り替え当日の手順書（`docs/cutover-guide.md`）で控える
+- **前提**：「配信をすべて止める」のボタンがある版（STEP-016）が本番に反映されていること。ボタンが無い版では、下の SQL も効きません
 
 **順番が大切です。** アンカレ・ステップを止める前にプロラインを「稼働中」に戻すと、同じメッセージが二重に届きます。
 
@@ -12,47 +14,57 @@
 
 | 分 | やること | 確認 |
 |---|---|---|
-| 0〜3 | **アンカレ・ステップの配信を止める**（下の SQL の A） | エラーが出ない |
-| 3〜6 | LINE Developers → 本番チャネル（@anchoragekick）→「Messaging API設定」→ Webhook URL を、控えておいたプロラインの URL に書き換え →「更新」→「検証」 | 「成功」と出る |
-| 6〜9 | **もう一度 SQL の A を流し、B で確かめる**（Webhook を戻すまでの間に友だち追加した人などのシナリオが、新しく始まっていることがあるため） | B の `active`・`sending`・`scheduled` がすべて 0 |
+| 0〜2 | 管理画面の「設定」→「配信の停止と切り戻し」で、**「配信をすべて止める」**を押す | 「配信：停止中」と出る |
+| 2〜6 | LINE Developers → 本番チャネル（@anchoragekick）→「Messaging API設定」→ Webhook URL を、控えておいたプロラインの URL に書き換え →「更新」→「検証」 | 「成功」と出る |
+| 6〜9 | 「設定」の画面を開き直す。いらない「1人あての予約返信」があれば、その人の画面で取り消す | 「停止中」のまま。「送信の結果を待っている人」が 0 人 |
 | 9〜12 | 自分の LINE から本番アカウントに「こんにちは」を **1 通**送る | プロラインの自動返信「メッセージありがとうございます…」が届く |
-| 12〜15 | Claude に「リッチメニューを元に戻して」と頼む | 自分の LINE のメニューが元のものになる |
+| 12〜15 | Claude に「リッチメニューを元に戻して。CRM から送った分の一覧もください」と頼む | 自分の LINE のメニューが元のものになる |
 | そのあと | プロラインで、切り替え時に「工事中」にしたメッセージを「稼働中」に戻し、「保存」を押す。**必ず最後に行う** | 稼働中の表示 |
 
-### 止める SQL
-Cloudflare の画面の「Storage & Databases → D1 → anchorage-line-crm → Console」に貼ります。
+### 止まるもの・止まらないもの
 
-**A. 止める**（1 つずつ貼る。何度流してもよい）
+| 止まる | 止まらない |
+|---|---|
+| シナリオ、一斉配信（送信中・予約）、IF-THEN ルールのメッセージ。止めたあとに新しく始まったシナリオも送られない | お客様への自動返信（Webhook を戻すまで）、スタッフの返信、1 人あての予約返信、新着通知 |
+
+- 止めても、シナリオの位置・一斉配信の残りの人・予約の時刻は、そのまま残ります
+- **もう LINE へ送り始めたものは、取り消せません。** 「送信の結果を待っている人」が数分たっても 0 にならないときは、届いたか分からない人です。Claude に確かめてもらうまで、その内容をプロラインから送り直しません
+
+### 管理画面が開かないとき
+Cloudflare の画面の「Storage & Databases → D1 → anchorage-line-crm → Console」に貼ります（ボタンと同じ動き）。
 
 ```sql
-UPDATE enrollments SET status='held' WHERE status='active';
+INSERT INTO flags (name,value) VALUES ('delivery','stop') ON CONFLICT(name) DO UPDATE SET value='stop';
 ```
 
-```sql
-UPDATE broadcasts SET status='paused' WHERE status='sending';
-```
+確かめる（読むだけ。`delivery` が `stop`、`moving` が 0 ならよい）:
 
 ```sql
-UPDATE broadcasts SET status='draft', send_at=NULL, nonce=NULL, track=NULL, total=0 WHERE status IN ('scheduled','preparing');
-```
-
-**B. 確かめる**（読むだけ）
-
-```sql
-SELECT (SELECT COUNT(*) FROM enrollments WHERE status='active') AS active,
-       (SELECT COUNT(*) FROM broadcasts WHERE status IN ('sending','preparing')) AS sending,
-       (SELECT COUNT(*) FROM broadcasts WHERE status='scheduled') AS scheduled,
+SELECT (SELECT value FROM flags WHERE name='delivery') AS delivery,
+       (SELECT COUNT(*) FROM broadcast_recipients WHERE status=1) AS moving,
        (SELECT COUNT(*) FROM scheduled_messages WHERE status='waiting') AS replies;
 ```
 
-- `replies` は、スタッフが 1 人あてに予約した返信です。プロラインに同じものは無いので、**止めずにそのまま送られます**。送りたくないものは、管理画面のその人のページで取り消します
-- **もう LINE へ送り始めたものは、取り消せません。** 流した瞬間に送信中だったものは、そのまま届くことがあります
-- D1 の無料枠を使い切っているときは、SQL も失敗します（日本時間の朝 9 時に戻る）。そのときはアンカレ・ステップの配信も動かないので、先に Webhook を戻し、**9 時より前にプロラインを「稼働中」に戻さず**、9 時を過ぎたらすぐに A と B を行います
+### データベースが使えないとき（無料枠の使い切り・障害）
+D1 が使えない間は、ボタンも SQL も失敗します。アンカレ・ステップの配信も動きませんが、**枠が戻る朝 9 時に、止める前に動き出します。** そこで、データベースを使わない止め方をします。
+
+1. Cloudflare の画面の「Workers & Pages → anchorage-line-crm → Settings → Triggers（Cron Triggers）」で、`*/5 * * * *` を**削除**する。行き渡るまで 15 分ほどかかることがあるので、**8 時 40 分までに**行う
+2. LINE Developers で Webhook URL をプロラインに戻す（上の手順 2）。シナリオを送り始めるきっかけは、定期実行・Webhook・管理画面の友だちの操作の 3 つなので、この間は管理画面で友だちを操作しない
+3. データベースが戻ったら、すぐに「配信をすべて止める」を押し、「停止中」を確かめる
+4. **3 が済むまで、プロラインを「稼働中」に戻さない**
+
+消した定期実行は、次の `npm run deploy`（Ryota の許可のあと）で元に戻ります。それまでは、予約返信と履歴の取り込みも動きません。
+
+## 止めたあとに、続きを始めるとき
+
+| 場合 | やること |
+|---|---|
+| プロラインに戻さず、直して続ける | 「一斉配信」の画面で予約の時刻を確かめ、「配信を再開する」を押す。**止めていた間に時刻が過ぎたものは、すぐに送られます** |
+| 一度プロラインに戻してから、もう一度切り替える | **「配信を再開する」を押さない。** 前の位置のままだと、プロラインが送った分をもう一度送ります。Claude が最新の書き出しから、`cutover.mjs --again` で位置を作り直します（`docs/cutover-guide.md` の「もう一度切り替えるとき」） |
 
 ## 注意
 - プロラインのメッセージを「稼働中」に戻すと、止まっていた人にそのメッセージが送られます。アンカレ・ステップから同じものを送った後だと二重に届くため、戻すかどうかは早めに決めます。
 - LINE の Webhook はリダイレクトを追わないので、URL は `https://step.anchorage.asia/webhook`（または旧 `https://crm.anchorage.asia/webhook`）をそのまま指定します。
-- 再びアンカレ・ステップに戻すときは、プロライン側を再び止め、Webhook URL を `https://step.anchorage.asia/webhook` にして「検証」します。止めておいた配信は、**プロラインに戻していた間に進んだ分とずれている**ので、そのまま再開せず、Claude に続きの位置を作り直してもらいます。
 
 ## 記録
 切り戻しを行ったら、日時・理由・担当・確認結果（PASS / FAIL）をこのファイルの下に追記します。
