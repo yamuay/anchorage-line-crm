@@ -12,6 +12,7 @@
 - **Codex 呼び出し**: STEP-016-EXTRA3-A1（1/10、`3eef318`、パッチ SHA-256 `9ec9c31c1b40e3209f58148105658d725330bb5dc67c3957c81468e3f737bd9b`）FAIL（P0 0・P1 4・P2 5）。Claude が見つけた 1 件と合わせて 10 件に対応した。`npm test` 144 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A1_summary.md`。レビューの名前は、PC の道具の都合で STEP-016-EXTRA3 を使う
 - **Codex 呼び出し**: STEP-016-EXTRA3-A2（2/10、`d4fd6b1`、パッチ SHA-256 `35d28a45e1ec707207a2365ca4ebc2fce9491119dd738dfd8e63b629b20d82de`）FAIL（P0 0・P1 4・P2 4）。8 件とも対応した。`npm test` 144 件 PASS（Linux、Node 22）。要約は `review_feedback/STEP-016-EXTRA3_A2_summary.md`
 - **Codex 呼び出し**: STEP-016-EXTRA3-A3（3/10、`32fa08c`、パッチ SHA-256 `d5815982b0cf3d4ffa68002982eea499fad4c5cc7e0cdadc96c10ce62703d1a2`）FAIL（P0 0・P1 3・P2 5）。8 件に対応した（古いボタンをほぼ同時に 2 回押したときの案内 2 通だけは、そのまま）。`npm test` 144 件 PASS（Linux、Node 22）。手元の D1 に 1,200 人分の作り物を入れた通しの確認も PASS（保留 81 件が始まり、重複 0・残り 0）。要約は `review_feedback/STEP-016-EXTRA3_A3_summary.md`
+- **Codex 呼び出し**: STEP-016-EXTRA3-A4（4/10、`ea7dd36`、パッチ SHA-256 `315e693351d2e0c777f971ff6117f2c936416c3621ce5308f33dbc1309ae0ba8`）FAIL（P0 0・P1 4・P2 3）。7 件とも対応した（「入会完了」で 1 番のあいさつも止める、など）。`npm test` 145 件 PASS（Linux、Node 22）、手元の D1 の通しも PASS。要約は `review_feedback/STEP-016-EXTRA3_A4_summary.md`
 - **お客様に見える変更（自分の解釈で決めたもの）**: CRM が知らないボタンを押すと、「このボタンは、今は使えなくなりました。お手数ですが、ご用件やご回答を、このトークに文字で送ってください。スタッフが確認します。」と返す。文面は Ryota に確かめてもらう
 
 ## STEP-016 切替のブロッカーをなくす — Claude 2026-12-29

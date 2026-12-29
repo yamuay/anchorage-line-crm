@@ -96,14 +96,14 @@ if (chunkDir) {
   const { fresh, lost, moved } = freshMessages(r.messages, prev);
   // LINE の ID が前と変わった人がいると、前の履歴が別の人のトークに残る。1 人ずつ理由と直し方を書いたものだけを --accept-moved で通す
   // 前の分は書きかわらないので、次の差分でもまた出る。確かめ済みの理由は新しい一覧に写し、いつも最後の 1 つを渡せばよいようにする
-  const movedKey = (x) => `${x.id} ${x.before} ${x.after}`, okMoved = new Map((opt('--accept-moved') ? JSON.parse(readFileSync(opt('--accept-moved'), 'utf8')) : []).filter((x) => String(x.理由 || '').trim()).map((x) => [movedKey(x), x.理由]));
+  const movedKey = (x) => `${x.id} ${x.before} ${x.after}`, okMoved = new Map((opt('--accept-moved') ? JSON.parse(readFileSync(opt('--accept-moved'), 'utf8')) : []).filter((x) => String(x.理由 || '').trim()).map((x) => [movedKey(x), x]));
   const newMoved = moved.filter((x) => !okMoved.has(movedKey(x)));
   if (newMoved.length) {
     const f = `${chunkDir.replace(/[\\/]+$/, '')}-moved.json`;
     if (existsSync(f)) die(`LINE の ID が変わった人のうち、まだ理由の無い人がいます。${f} に書き足すか、古ければ消してからやり直してください`);
     mkdirSync(dirname(f), { recursive: true });
     const names = new Map(data.contacts.map((c) => [String(c.id), c.displayName]));
-    writeFileSync(f, JSON.stringify(moved.map((x) => ({ ...x, 名前: names.get(x.id), 理由: okMoved.get(movedKey(x)) || '' })), null, 1));
+    writeFileSync(f, JSON.stringify(moved.map((x) => ({ ...x, 名前: names.get(x.id), 理由: okMoved.get(movedKey(x))?.理由 || '' })).concat([...okMoved.values()].filter((x) => !moved.some((y) => movedKey(y) === movedKey(x)))), null, 1));
     die(`前に取り込んだときと LINE の ID が変わった人が ${new Set(newMoved.map((x) => x.id)).size} 人います。前の履歴が別の人のトークに入っているおそれがあるので、取り込みのファイルは作っていません。${f} を 1 人ずつ確かめ、理由を書いて --accept-moved で渡してください`);
   }
   // 前に取り込んだ履歴が今回の書き出しに無い＝書き出しが欠けているおそれ。1 件ずつ理由を書いたものだけを --accept-lost で通す

@@ -57,9 +57,13 @@ node scripts/link-menus.mjs --read <トークン> --out import-data/menus-rehear
 node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
 node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal2/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
 
+# 最後の差分の履歴づくりも試す（書き込みなし。時間と、エラーが無いことを見る。1 回目で --accept-moved を使ったときは、ここにも付ける）
+node scripts/import-proline.mjs <2回目の書き出し> --chunks import-data/chunks-rehearsal2 --prefix rehearsal2 --after import-data/chunks --after import-data/chunks-rehearsal --match import-data/followers-rehearsal2/match.json
+
 # 確認の SQL が、この PC から動くか（本番 D1 の読み取り。許可のあと。まだ何も入れていないので「この回の印 0」が正しい）
 node scripts/d1-check.mjs import-data/cutover-rehearsal/check.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-last.sql
+node scripts/d1-check.mjs import-data/cutover-rehearsal2/check-start.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/tried.sql
 node scripts/d1-check.mjs import-data/cutover-rehearsal2/moved.sql
 ```

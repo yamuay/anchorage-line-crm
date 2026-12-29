@@ -196,6 +196,20 @@ test('切替のあと: プロラインの古いボタンには「使えない」
   assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］action=x&id=1'], [U(1), 'CRMの自動返信', said[0]], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1'], [U(6), '残っている予約返信（atは送る予定）', '予約']]);
 });
 
+test('停止中に友だち追加して入会した人: 再開しても、会員有無の質問と見込み客のメニューに戻らない。切り戻しの一覧に、止めたシナリオが出る', async () => {
+  for (const done of ['40', '37', '41', '42']) {
+    const DB = fakeD1(), pushed = [], line = { calls: 0, reply: async () => {}, push: async (_, m) => pushed.push(m[0].text), linkMenu: async () => {}, profile: async () => ({ displayName: 'A' }) };
+    let now = STOP + 3600e3; const e = new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now), c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 });
+    await DB.prepare("INSERT OR REPLACE INTO flags (name,value) VALUES ('delivery','stop')").run();
+    await e.handleEvent({ type: 'follow', source: { userId: U(5) }, replyToken: 'r' }); await e.enroll(U(5), done);
+    assert.deepEqual((await DB.prepare(c.files['moved.sql']).all()).results.filter((x) => x.理由.startsWith('止めた')).map((x) => [x.user_id, x.内容]), [[U(5), '1の0通目まで']]);
+    await DB.prepare("DELETE FROM flags WHERE name='delivery'").run();
+    for (let i = 0; i < 6; i++) { now += 3600e3; line.calls = 0; await new Engine({ DB, __sleep: false, PUBLIC_URL: 'https://x' }, line, () => now).processDue(); } // 定期実行は毎回作り直す
+    const u = await e.getUser(U(5)); assert.equal(u.member, 1); assert.match(u.rich_menu, /^store_/);
+    assert.deepEqual((await DB.prepare("SELECT DISTINCT scenario FROM enrollments WHERE status<>'cancelled' ORDER BY scenario").all()).results.map((x) => x.scenario), ['21', done]);
+  }
+});
+
 test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
   const dir = mkdtempSync(join(tmpdir(), 'match-')), w = (f, x) => { writeFileSync(join(dir, f), x); return join(dir, f); };
   const mock = w('m.mjs', `globalThis.setTimeout = (f) => queueMicrotask(f); globalThis.fetch = async (u) => { const p = String(u).split('/bot/')[1]; return p === 'info' ? Response.json({ premiumId: '@anchoragekick' }) : p.startsWith('followers') ? Response.json({ userIds: ['${U(1)}', '${U(8)}'] }) : Response.json({ displayName: 'x' }, { status: Number(process.env.ST) }); };`);

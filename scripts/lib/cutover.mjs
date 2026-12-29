@@ -96,12 +96,13 @@ UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${
 UNION SELECT user_id, 'ルール'||substr(detail,1,instr(detail||' ',' ')-1), '要確認' FROM events WHERE kind='rule' AND at>=${run}
 UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${run})
 SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集されたシナリオ FROM scenarios WHERE updated_at>=${run}) s LEFT JOIN tried t ON 1 ORDER BY t.結果, t.user_id;\n`,
-    // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM だけが受けた動き（友だち追加・メッセージ・ボタン・始まったシナリオ）と、CRM からの返信を、人ごとに時刻の順で並べる。プロラインは、この人たちの動きを知らない
+    // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM だけが受けた動き（友だち追加・メッセージ・ボタン・始まったシナリオ・止めたシナリオ）と、CRM からの返信を、人ごとに時刻の順で並べる。プロラインは、この人たちの動きを知らない
     'moved.sql': `SELECT x.user_id, u.display_name AS 名前, x.理由, x.内容, x.at FROM (
 SELECT user_id, CASE kind WHEN 'enroll' THEN '始まったシナリオ' WHEN 'follow' THEN '友だち追加' WHEN 'refollow' THEN 'ブロック解除' ELSE 'ブロック' END AS 理由, detail AS 内容, at FROM events WHERE kind IN ('follow','refollow','unfollow','enroll') AND at>=${run}
 UNION ALL SELECT user_id, CASE kind WHEN 'postback' THEN 'ボタン' ELSE 'メッセージ' END, COALESCE(body,kind), at FROM messages WHERE direction='in' AND source='chat' AND at>=${run}
 UNION ALL SELECT user_id, CASE source WHEN 'reply' THEN 'CRMの自動返信' ELSE 'スタッフの返信' END, COALESCE(body,kind), at FROM messages WHERE direction='out' AND source IN ('chat','reply') AND at>=${run}
-UNION ALL SELECT user_id, '残っている予約返信（atは送る予定）', COALESCE(text,''), send_at FROM scheduled_messages WHERE status='waiting') x
+UNION ALL SELECT user_id, '残っている予約返信（atは送る予定）', COALESCE(text,''), send_at FROM scheduled_messages WHERE status='waiting'
+UNION ALL SELECT user_id, '止めたシナリオ（atは次に送る予定だった時刻）', scenario||'の'||step||'通目まで', next_at FROM enrollments WHERE status='cancelled' AND created_at>=${run}) x
 LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
