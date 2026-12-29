@@ -226,8 +226,9 @@ export async function runBroadcast(engine, id) {
   if (ok.length) await mark(ok, 2);
   if (ng.length) await mark(ng, 3);
   if (back.length) await mark(back, 0);
+  // 同時に動いた別の回が、先に「完了」にしていることがある。待ちに戻した人が残るので「一時停止」にする（STEP-016 A2 指摘4）
   if (stop || lastError) {
-    await db.prepare(`UPDATE broadcasts SET ${stop ? "status=CASE status WHEN 'sending' THEN 'paused' ELSE status END, " : ''}error=?, updated_at=? WHERE id=?`).bind((stop || lastError).slice(0, 500), engine.now(), id).run();
+    await db.prepare(`UPDATE broadcasts SET ${stop ? "status=CASE WHEN status='sending' OR (status='done' AND EXISTS (SELECT 1 FROM broadcast_recipients WHERE broadcast_id=broadcasts.id AND status=0)) THEN 'paused' ELSE status END, " : ''}error=?, updated_at=? WHERE id=?`).bind((stop || lastError).slice(0, 500), engine.now(), id).run();
   }
   await engine.recordGroups(saved, 'broadcast');
   return !stop;

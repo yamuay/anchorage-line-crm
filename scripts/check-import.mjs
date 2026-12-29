@@ -9,15 +9,17 @@ const [file, ...dirs] = process.argv.slice(2);
 if (!file || !dirs.length) { console.error('使い方はこのファイルの先頭を見てください'); process.exit(2); }
 const rows = JSON.parse(readFileSync(file, 'utf8'))[0]?.results;
 if (!Array.isArray(rows)) { console.error('D1 の結果のファイルが正しくありません。書き出し直してください'); process.exit(2); }
-const want = new Map(dirs.flatMap((d) => JSON.parse(readFileSync(join(d, 'manifest.json'), 'utf8')).map((c) => [c.key, c.n])));
+const planned = dirs.flatMap((d) => JSON.parse(readFileSync(join(d, 'manifest.json'), 'utf8')).map((c) => [c.key, c.n])), want = new Map(planned);
 const got = new Map(rows.map((r) => [r.key, r]));
 const sum = (l, f) => l.reduce((a, x) => a + (f(x) || 0), 0), known = [...want].filter(([k]) => got.has(k)).map(([k, n]) => ({ n, r: got.get(k) }));
 const bad = {
+  同じ名前が重なっているファイル: planned.length - want.size + rows.length - got.size,
   登録されていないファイル: want.size - known.length,
   予定にないファイル: rows.filter((r) => !want.has(r.key)).length,
   件数の登録がちがうファイル: known.filter((x) => x.r.n !== x.n).length,
   待ち: known.filter((x) => x.r.status === 'pending').length,
   失敗: known.filter((x) => x.r.status === 'error').length,
+  知らない状態: known.filter((x) => !['pending', 'error', 'done'].includes(x.r.status)).length,
   入った件数の記録がないファイル: known.filter((x) => x.r.status === 'done' && x.r.inserted == null).length,
   入った件数が予定とちがうファイル: known.filter((x) => x.r.status === 'done' && x.r.inserted != null && x.r.inserted !== x.n).length,
 };

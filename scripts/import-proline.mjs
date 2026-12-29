@@ -1,6 +1,7 @@
 // プロラインの書き出しデータをCRMに取り込む
 //   集計だけ:    node scripts/import-proline.mjs <書き出し.json> --dry-run [--match import-data/match.json] [--objects 補足.json]
-//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする。何度でも付けられる）
+//   （--chunks に --after <前に作ったフォルダ> を付けると、前回のファイルに入っていない履歴だけにする。何度でも付けられる。
+//     前の分が今回の書き出しに見つからないと止まる。理由を確かめたら、その件数を --accept-lost に付ける）
 //   SQLを作る:   node scripts/import-proline.mjs <書き出し.json> --out import-data/sql [--match …]
 //   履歴だけを毎日少しずつ取り込む（無料プラン用）:
 //     1. node scripts/import-proline.mjs <書き出し.json> --chunks import-data/chunks --prefix 20261219 [--match …] [--objects …]
@@ -90,8 +91,9 @@ if (chunkDir) {
   const prev = [];
   // --after は何度でも付けられる（前日に先に入れた分がある場合など）
   for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.push(row);
-  const { fresh, unclear } = freshMessages(r.messages, prev);
-  if (unclear) die(`同じ秒に増えた履歴のうち、前の分と見分けられないものが ${unclear} か所あります。ファイルは作っていません。書き出し直しても同じなら、Claude が中身を確かめます`);
+  const { fresh, lost } = freshMessages(r.messages, prev);
+  // 前に取り込んだ履歴が今回の書き出しに無い＝書き出しが欠けているおそれ。理由を確かめた件数だけを --accept-lost で通す
+  if (lost !== Number(opt('--accept-lost') ?? 0)) die(`前に取り込んだ履歴のうち ${lost} 件が、今回の書き出しに見つかりません（消された・書き換わった・書き出しが欠けている）。ファイルは作っていません。理由を確かめてから、問題なければ --accept-lost ${lost} を付けてください`);
   mkdirSync(chunkDir, { recursive: true });
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;

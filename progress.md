@@ -20,14 +20,17 @@
 > Ryota 2026-12-29 の依頼のフェーズ B（B1〜B7）と、README の「プロライン解約ゲート」。ブランチ `step-016-cutover-blockers`（DOC-001 の上に作った。DOC-001 を先にマージする）。
 
 - **変更ファイル（文書）**: `docs/deploy-step-014.md`（B1、新規。反映ずみの記録と止め方）、`docs/cutover-guide.md`（B2・B6 と監査の G1〜G6）、`docs/cutover-rehearsal.md`（B3、新規）、`docs/acceptance-test-line.md`（B4、新規）、`docs/legacy-line-urls.md`（B5、新規）、`docs/webhook-failover.md`、`README.md`、`feature_list.json`
-- **変更ファイル（コード）**: `src/stop.js`（新規。「配信をすべて止める」のスイッチ）、`src/engine.js`・`src/broadcast.js`・`src/rules.js`（送る直前の SQL でスイッチを確かめる）、`src/extra-pages.js`（停止のボタンと、切り戻しの案内）、`scripts/lib/cutover.mjs`・`scripts/cutover.mjs`（`stop.sql`、`--again`、停止後に動きがあった人の一覧）、`scripts/lib/proline.mjs`・`scripts/import-proline.mjs`（`--after` のくり返し、同じ秒の履歴の見分け）、`scripts/check-import.mjs`（新規。取り込みの照合）、`scripts/export-proline.browser.js`（新規。プロラインの書き出し）、`test/cutover-routes.test.js`（B7、新規 12 件）
+- **変更ファイル（コード）**: `src/stop.js`（新規。「配信をすべて止める」のスイッチ）、`src/engine.js`・`src/broadcast.js`・`src/rules.js`（送る直前の SQL でスイッチを確かめる）、`src/extra-pages.js`（停止のボタンと、切り戻しの案内）、`scripts/lib/cutover.mjs`・`scripts/cutover.mjs`（`stop.sql`、`--again`、停止後に動きがあった人の一覧）、`scripts/lib/proline.mjs`・`scripts/import-proline.mjs`（`--after` のくり返し、同じ秒の履歴の見分け）、`scripts/check-import.mjs`（新規。取り込みの照合）、`scripts/export-proline.browser.js`（新規。プロラインの書き出し）、`test/cutover-routes.test.js`（B7、新規 13 件）
 - **データベースの変更は無い**（`flags` は migration 0012 で作成ずみ。行が無ければ「動いています」）。**ただし、スイッチを使うには切替の前に `npm run deploy` が要る**（Ryota の許可のあと）。`docs/cutover-guide.md` の「始めてよい条件」に足した
 - **切り戻しの順番を変えた**: 止める → Webhook を戻す → 停止中と結果待ち 0 人を確かめる → メニュー → プロラインを「稼働中」に戻す（最後）。前の文書は、CRM を止める手順が抜けていて、二重に届くおそれがあった
 - **Codex 呼び出し**: DOC-001-A3（3/10、`66c5e7a`）PASS、PR 30 は `552b990` でマージ。STEP-016-A1（1/10、`c00a006`、パッチ SHA-256 `e6c56994d1dba29043a78b974ce4a8d008a0a4ca0fdd944c4af39e6f86980942`）FAIL（P0 2・P1 6・P2 2）。10 件とも対応した。要約は `review_feedback/STEP-016_A1_summary.md`
-- **PASS**: `npm test` 127 件（Linux、Node 22、A1 の修正のあと）
-- **NOT RUN**: A1 の修正の Codex レビュー（A2）、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、テスト用 LINE での操作、本番への反映、定期実行を消す止め方
+- **Codex 呼び出し**: STEP-016-A2（2/10、`797ecce`、パッチ SHA-256 `86577918b41764f2c99a57e264ffbdb004d3df64ba97c5d0cb6f2b8d2dcb1d2c`）FAIL（P0 0・P1 6・P2 2）。8 件とも対応した（1 は手順で防ぐ）。要約は `review_feedback/STEP-016_A2_summary.md`
+- **受け入れ確認**: Ryota 2026-12-29「Aはパスです。4: 会員有無判定の送信が翌日18時になってますが、数分後に届きました。挙動はこれでオッケーです。」→ `docs/acceptance-test-line.md` の A1〜A4 を PASS にした。質問がすぐ届くのは設定どおりで、「翌日 18 時」は次へ進む時刻。表の書きまちがいを直した（本番 D1 の記録：12:08:15 あいさつ、12:10:26 質問）。コードの動きは変えていない
+- **受け入れ確認**: Ryota 2026-12-29「B、C、Dオッケーです」→ B・C・D も PASS にした。残りは E（入会）
+- **PASS**: `npm test` 128 件（Linux、Node 22、A2 の修正のあと）
+- **NOT RUN**: A2 の修正の Codex レビュー（A3）、`export-proline.browser.js` を実際のプロラインの画面で動かすこと（12/19 の書き出しの記録から作り直したもの）、最新データでの予行、テスト用 LINE の E、本番への反映、定期実行を消す止め方
 - **自分の解釈で決めたこと**: (1) 停止中も、1 人あてに予約した返信・お客様への自動返信・スタッフの返信は止めない (2) 止めても位置と予約の時刻は残す (3) 書き出しは、合わないときに保存を止める側に倒す
-- **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) `docs/acceptance-test-line.md` の確認 (3) 1/4〜1/5 の予行の日時 (4) この版を本番に反映してよいか
+- **人が確かめる項目**: (1) `docs/webhook-failover.md` を読み、15 分で戻せるか (2) `docs/acceptance-test-line.md` の E の確認 (3) 1/4〜1/5 の予行の日時 (4) この版を本番に反映してよいか
 
 ## DOC-001 切替前の監査レポート — Claude 2026-12-29
 
