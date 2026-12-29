@@ -62,6 +62,7 @@ if (out) {
   mkdirSync(out, { recursive: true });
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
   writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
+  if (c.plan) writeFileSync(join(out, 'plan.json'), JSON.stringify(c.plan));
   if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, from, now: c.run, exported_at: data.exported_at, held: c.held, state: c.state }));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
 }

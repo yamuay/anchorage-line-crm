@@ -2,12 +2,14 @@
 // 使い方: node scripts/fetch-followers.mjs <書き出し.json> <トークンの一時ファイル.json> <出力フォルダ>
 //   一時ファイルは { "LINE_SOURCE_ACCESS_TOKEN": "…" }。値は表示しない。終わったら削除する
 // 出力: match.json（import-proline.mjs の --match に渡す）、ambiguous.json（自動で決められなかった人）
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { convertAll, matchByName } from './lib/proline.mjs';
 
 const [exportFile, tokenFile, out] = process.argv.slice(2);
 if (!out) { console.error('使い方はこのファイルの先頭を見てください'); process.exit(1); }
+// 失敗したときに、前の照合を今の結果とまちがえないように、先に消す
+rmSync(join(out, 'match.json'), { force: true });
 let token;
 try { token = JSON.parse(readFileSync(tokenFile, 'utf8').replace(/^\uFEFF/, '')).LINE_SOURCE_ACCESS_TOKEN.trim(); } catch { console.error('一時ファイルからトークンを読めませんでした'); process.exit(1); }
 async function get(path, tries = 4) {
@@ -37,7 +39,7 @@ const queue = [...todo];
 await Promise.all(Array.from({ length: 8 }, async () => {
   for (let id; (id = queue.shift());) {
     const r = await get(`profile/${id}`);
-    if (r.status === 200) candidates.push({ user_id: id, display_name: r.body.displayName }); else if (r.status === 404) gone++; else failed++; // 404 は、読んでいる間にブロックした人
+    if (r.status === 200 && r.body.displayName) candidates.push({ user_id: id, display_name: r.body.displayName }); else if (r.status === 404) gone++; else failed++; // 404 は、読んでいる間にブロックした人
   }
 }));
 // 読めなかった人を抜いたまま照合すると、その人の履歴と続きが漏れるので、作らない

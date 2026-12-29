@@ -334,7 +334,9 @@ export class Engine {
       const key = data.get('r');
       await this.log(userId, 'postback', ev.postback?.data || '');
       const r = knownButton(ev) && REPLIES[key];
-      if (!r && row) {
+      // 続けて押されても、案内と通知は 10 分に 1 回だけ（記録は毎回残す）
+      const text = OLD_BUTTON.messages[0].text;
+      if (!r && row && !(await this.db.prepare("SELECT 1 AS x FROM messages WHERE user_id=? AND direction='out' AND body=? AND at>? LIMIT 1").bind(userId, text, this.now() - 10 * MIN).first())) {
         const u = await this.getUser(userId);
         try { await reply(await this.render(u, OLD_BUTTON.messages)); } finally { if (isNew) await this.notifyStaff(u, row); }
       }

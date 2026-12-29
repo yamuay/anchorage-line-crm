@@ -5,7 +5,7 @@
 //     画面には行数だけを出す。ファイルの形は wrangler の --json と同じ
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { basename } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { readOnly, SAVES, summary } from './lib/d1check.mjs';
 
 const args = process.argv.slice(2), save = args[0] === '--save' ? args[1] : null, file = save ? null : args[0], die = (m) => { console.error(m); process.exit(1); };
@@ -28,5 +28,7 @@ try {
 if (save) { writeFileSync(save, JSON.stringify([{ results: rows }])); console.log(`${rows.length} 行を ${save} に書きました`); process.exit(0); }
 // 数を出す SQL と切り戻しの一覧は、かならず 1 行以上ある。0 行でよいのは check-last.sql と moved.sql だけ
 if (!rows.length && !['check-last.sql', 'moved.sql'].includes(basename(file))) die('結果が 0 行でした。確認は終わっていないので、先へ進まない');
+// 1 人ずつ決めるときに見くらべる、書き出しから決めた店舗とタグを並べる
+if (basename(file) === 'check-last.sql') { const plan = JSON.parse(readFileSync(join(dirname(file), 'plan.json'), 'utf8')); for (const r of rows) r.プロラインの店舗とタグ = plan[r.user_id] ?? null; }
 if (people) writeFileSync(`${file}.json`, JSON.stringify(rows, null, 1));
 console.log(JSON.stringify(rows.length ? summary(rows) : { 確かめる人: 0 }, null, 2));

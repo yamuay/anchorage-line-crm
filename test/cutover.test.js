@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -186,17 +186,17 @@ test('切替のあと: プロラインの古いボタンには「使えない」
   await e.upsertUser(U(9), { notify: 1 }); await e.upsertUser(U(2), {}); await ev('message', { message: { id: '1', type: 'text', text: '前' } }); pushed.length = 0;
   const c = buildCutover(data, convertAll(data), { until: STOP, now: STOP + 1000 }); now = STOP + 60 * 60e3; said.length = 0;
   await e.handleEvent({ type: 'follow', source: { userId: U(5) }, replyToken: 'r' });
-  await ev('postback', { webhookEventId: 'w1', postback: { data: 'action=x&id=1', displayText: '大橋' } });
+  await ev('postback', { webhookEventId: 'w1', postback: { data: 'action=x&id=1' } }); now += 1000; await ev('postback', { webhookEventId: 'w3', postback: { data: 'action=x&id=2' } }); // 続けて押しても、案内は 1 回
   await ev('postback', { webhookEventId: 'w2', postback: { data: 'richmenu', params: { newRichMenuAliasId: 'a', status: 'SUCCESS' } } }); // CRM のタブは会話ではない
   assert.equal(said.length, 1); assert.match(said[0], /使えなくなりました/); assert.deepEqual(pushed, [U(9)]);
-  assert.deepEqual((await waiting(DB, now)).map((x) => [x.user_id, x.body]), [[U(1), '［前のボタン］大橋']]);
+  assert.deepEqual((await waiting(DB, now)).map((x) => [x.user_id, x.body]), [[U(1), '［前のボタン］action=x&id=2']]);
   const rows = (await DB.prepare(c.files['moved.sql']).all()).results.map((x) => [x.user_id, x.理由, x.内容]);
-  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］大橋'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1']]);
+  assert.deepEqual(rows, [[U(1), 'メッセージ', '［前のボタン］action=x&id=1'], [U(1), 'CRMの自動返信', said[0]], [U(1), 'メッセージ', '［前のボタン］action=x&id=2'], [U(5), '友だち追加', ''], [U(5), '始まったシナリオ', '1']]);
 });
 
 test('友だちの照合: 名前を読めない人がいれば、照合を作らずに失敗で終わる', () => {
   const dir = mkdtempSync(join(tmpdir(), 'match-')), w = (f, x) => { writeFileSync(join(dir, f), x); return join(dir, f); };
   const mock = w('m.mjs', `globalThis.setTimeout = (f) => queueMicrotask(f); globalThis.fetch = async (u) => { const p = String(u).split('/bot/')[1]; return p === 'info' ? Response.json({ premiumId: '@anchoragekick' }) : p.startsWith('followers') ? Response.json({ userIds: ['${U(1)}', '${U(8)}'] }) : Response.json({ displayName: 'x' }, { status: Number(process.env.ST) }); };`);
   const run = (st) => { const r = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, 'scripts/fetch-followers.mjs', w('e.json', JSON.stringify(data)), w('t.json', '{"LINE_SOURCE_ACCESS_TOKEN":"x"}'), join(dir, st)], { cwd: new URL('..', import.meta.url), env: { ...process.env, ST: st } }); return [r.status, existsSync(join(dir, st, 'match.json'))]; };
-  try { assert.deepEqual([run('200'), run('404'), run('500')], [[0, true], [0, true], [1, false]]); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { assert.deepEqual([run('200'), run('404'), run('500')], [[0, true], [0, true], [1, false]]); mkdirSync(join(dir, '500')); w('500/match.json', '{}'); assert.deepEqual(run('500'), [1, false]); } finally { rmSync(dir, { recursive: true, force: true }); }
 });

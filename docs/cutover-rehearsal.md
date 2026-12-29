@@ -47,6 +47,7 @@ node scripts/cutover.mjs <書き出し> --from "<止めた時刻>" --until "<止
 
 # 増えた履歴だけのファイル（書き込みなし。--upload はしない）
 node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehearsal --prefix rehearsal --after import-data/chunks --match import-data/followers-rehearsal/match.json
+#    「LINE の ID が変わった人」が出たら、当日の前に直しておく（人数と直し方を Ryota に伝える）
 
 # 取れない画像の確認（取得できるかだけを調べ、書き込みなし）。出た「失敗した画像」のキーを控え、当日と比べる
 node scripts/copy-chat-media.mjs import-data/chunks-rehearsal/media.json --bucket anchorage-line-media --check
@@ -142,7 +143,7 @@ LINE 公式の友だち数（2,815）とは合いません。プロラインに�
 | 再開する人の突き合わせ | NOT RUN |
 | 抜き取り 10 人以上 | NOT RUN |
 | 当日の時間の見込み | NOT RUN |
-| プロラインの古いメニューのタブと、質問のボタンの中身（`r=…` で始まらないこと。始まるものがあれば、CRM の別の答えになるので直す） | NOT RUN |
+| プロラインの古いメニューのタブと、質問のボタンの中身（`r=…` で始まらないこと。始まるものがあれば、CRM の別の答えになるので直す）。質問ごとに、答えとボタンの値の対応を控える | NOT RUN |
 | 「会員登録完了」の 1 通目から 21 番の 1 通目までの時間（1 人分。1 時間後なら想定どおり。翌日の 18:00 なら、再開の計算を直す） | NOT RUN |
 
 本番トークンの一時ファイルは、当日も使うので残します。切替が終わり、元に戻さないと決めたら消します。

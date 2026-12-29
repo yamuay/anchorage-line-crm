@@ -51,7 +51,7 @@ export function buildCutover(data, r, { until, from = until, idMap = {}, menus =
   const tagsOf = new Map();
   for (const [u, tag] of tags) tagsOf.set(u, (tagsOf.get(u) || new Set()).add(tag));
   // 1 回目の控え。2 回目（最後の差分）で、増えた・変わった人を見つけるのに使う
-  const state = Object.fromEntries(users.map((u) => [u.user_id, JSON.stringify([u.blocked, u.store, u.member, [...(tagsOf.get(u.user_id) || [])].sort(), u.rich_menu])]));
+  const state = Object.fromEntries(users.map((u) => [u.user_id, JSON.stringify([u.blocked, u.store, u.member, [...(tagsOf.get(u.user_id) || [])].sort(), u.rich_menu, u.display_name ?? null, u.followed_at ?? null])]));
   // この回の番号。2 回目も 1 回目と同じ番号で入れる。切替で入れた行の updated_at・created_at は、すべてこの番号になる
   const run = first ? first.now : now;
   if (!Number.isSafeInteger(run)) throw new Error('切替の番号が正しくありません');
@@ -96,10 +96,11 @@ UNION SELECT user_id, detail, '不明' FROM events WHERE kind='error' AND at>=${
 UNION SELECT user_id, 'ルール'||substr(detail,1,instr(detail||' ',' ')-1), '要確認' FROM events WHERE kind='rule' AND at>=${run}
 UNION SELECT r.user_id, '一斉配信 '||r.broadcast_id, '不明' FROM broadcast_recipients r JOIN broadcasts b ON b.id=r.broadcast_id WHERE r.status IN (1,3) AND b.updated_at>=${run})
 SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集されたシナリオ FROM scenarios WHERE updated_at>=${run}) s LEFT JOIN tried t ON 1 ORDER BY t.結果, t.user_id;\n`,
-    // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM だけが受けた動き（友だち追加・メッセージ・ボタン・始まったシナリオ）の一覧。プロラインは、この人たちの動きを知らない
+    // 切り戻しのとき、プロラインを「稼働中」に戻す前に流す（読むだけ）。CRM だけが受けた動き（友だち追加・メッセージ・ボタン・始まったシナリオ）と、CRM からの返信を、人ごとに時刻の順で並べる。プロラインは、この人たちの動きを知らない
     'moved.sql': `SELECT x.user_id, u.display_name AS 名前, x.理由, x.内容, x.at FROM (
 SELECT user_id, CASE kind WHEN 'enroll' THEN '始まったシナリオ' WHEN 'follow' THEN '友だち追加' WHEN 'refollow' THEN 'ブロック解除' ELSE 'ブロック' END AS 理由, detail AS 内容, at FROM events WHERE kind IN ('follow','refollow','unfollow','enroll') AND at>=${run}
-UNION ALL SELECT user_id, CASE kind WHEN 'postback' THEN 'ボタン' ELSE 'メッセージ' END, COALESCE(body,kind), at FROM messages WHERE direction='in' AND source='chat' AND at>=${run}) x
+UNION ALL SELECT user_id, CASE kind WHEN 'postback' THEN 'ボタン' ELSE 'メッセージ' END, COALESCE(body,kind), at FROM messages WHERE direction='in' AND source='chat' AND at>=${run}
+UNION ALL SELECT user_id, CASE source WHEN 'reply' THEN 'CRMの自動返信' ELSE 'スタッフの返信' END, COALESCE(body,kind), at FROM messages WHERE direction='out' AND source IN ('chat','reply') AND at>=${run}) x
 LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     // 切り戻し用。管理画面の「配信をすべて止める」と同じ（src/stop.js）。位置・宛先・予約時刻は変えない
     'stop.sql': SWITCH_SQL.replace('?', "'stop'") + ';\n',
@@ -115,7 +116,9 @@ LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
     const people = [...look.map((id) => `('${id}',0)`), ...gone.map((id) => `('${id}',1)`)];
     const list = (from, where) => `(SELECT group_concat(e.scenario||'の'||e.step||'通目まで','、') FROM ${from} e WHERE e.user_id=p.user_id${where})`;
     const done = `EXISTS (SELECT 1 FROM flags WHERE name='cutover_done' AND value='${now}')`;
-    return { ...base, more, gone, files: {
+    // check-last.sql に出た人の、書き出しから決めた店舗・メンバー・タグ（SQL に入れると長くなるので、別のファイルにして d1-check.mjs が並べる）
+    const plan = Object.fromEntries(users.filter((u) => look.includes(u.user_id)).map((u) => [u.user_id, [u.store || '店舗なし', u.member ? 'メンバー' : '見込み客', ...[...(tagsOf.get(u.user_id) || [])].sort()].join('、')]));
+    return { ...base, more, gone, plan, files: {
       'last-users.sql': [
         guard,
         // 流せるのは、最後の差分のうち最初に流した 1 つだけ（同じファイルは何度でもよい）。配信を始めたあとも止める
@@ -125,7 +128,7 @@ LEFT JOIN users u ON u.user_id=x.user_id ORDER BY x.user_id, x.at;\n`,
         ...more.flatMap((u) => { const id = `'${u.user_id}'`, mine = `NOT ${touched(id)}`; return [
           ...JSON.parse(first.state[u.user_id] || '[0,0,0,[]]')[3].filter((x) => !tagsOf.get(u.user_id)?.has(x)).map((x) => `DELETE FROM user_tags WHERE user_id=${id} AND tag=${str(x)} AND ${mine};\n`),
           ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),
-          `UPDATE users SET blocked=${Number(u.blocked)}, store=${str(u.store)}, member=${Number(u.member)}, rich_menu=${str(u.rich_menu)} WHERE user_id=${id} AND ${mine};\n`,
+          `UPDATE users SET blocked=${Number(u.blocked)}, store=${str(u.store)}, member=${Number(u.member)}, rich_menu=${str(u.rich_menu)}, display_name=COALESCE(${str(u.display_name)},display_name), followed_at=COALESCE(${Number.isSafeInteger(u.followed_at) ? u.followed_at : 'NULL'},followed_at) WHERE user_id=${id} AND ${mine};\n`,
         ]; }),
         // 1 回目の保留は、位置が変わった・続きが無くなった・結び付かなくなった人もいるので、いったん全部消して 2 回目の内容を入れる（手で止めたものは戻らない）
         `DELETE FROM enrollments WHERE status='held' AND created_at=${run} AND NOT ${touched('enrollments.user_id')};\n`,
@@ -137,7 +140,8 @@ p(user_id,gone) AS (VALUES
 ${people.join(',\n')})
 SELECT p.user_id, CASE p.gone WHEN 1 THEN '2回目の書き出しにいない' ELSE 'CRMが先に動かした' END AS 理由,
   ${list('enrollments', " AND e.status='held'")} AS 今の保留, ${list('enrollments', " AND e.status='active'")} AS CRMで進行中,
-  ${list('held', '')} AS プロラインの続き
+  ${list('held', '')} AS プロラインの続き,
+  (SELECT COALESCE(u.store,'店舗なし')||'、'||CASE u.member WHEN 1 THEN 'メンバー' ELSE '見込み客' END||COALESCE('、'||(SELECT group_concat(t.tag,'、') FROM user_tags t WHERE t.user_id=u.user_id),'') FROM users u WHERE u.user_id=p.user_id) AS 今の店舗とタグ
 FROM p WHERE p.gone=1 OR ${touched('p.user_id')};\n` : '-- 確かめる人はいません\n',
       // 4-start.sql のあと、「配信を再開する」の前に流す確認（読むだけ）。停止中 1、この回の印 1、最後の差分 1、同じシナリオの重複 0、理由の分からないもの 0、位置がちがうもの 0、残った保留 0 でなければ再開しない
       'check-start.sql': `WITH ${HELD}
