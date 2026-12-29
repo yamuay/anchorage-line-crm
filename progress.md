@@ -18,7 +18,9 @@
 - **Codex 呼び出し**: OPS-003-A6（6/10、`e54adc9`、パッチ SHA-256 `568aef46fbf1bd6f15ae9a2350418d66aeb7840a7c06569472da34700f9726b1`）**PASS**（P2 2）。1 件は直し、1 件（反映の前の確認）は A7 で一部だけと分かり、直し足した。要約は `review_feedback/OPS-003_A6_summary.md`
 - **Codex 呼び出し**: OPS-003-A7（7/10、`789abb5`、パッチ SHA-256 `0eb9625e6466cb194c800239ab438ba848e5733ff8116dd7f8306bf903e36707`）FAIL（P1 1・P2 2）。3 件とも直した。要約は `review_feedback/OPS-003_A7_summary.md`。次は PR 31 が PASS になってから回す
 - **取り込み**: PR 31・33・34 をマージしたあとの `origin/main` を取り込み、`--file` の注意と、STEP-018 の残りの P2 を足した。`review_feedback/STEP-018_A1_summary.md` も、この PR に入れた
-- **NOT RUN**: 上の取り込みのあとの Codex レビュー（A8）。Access・WAF の設定（提案だけ）。Time Travel での復元
+- **Codex 呼び出し**: OPS-003-A8（8/10、`2ea0479`、パッチ SHA-256 `0c43d071567c5c6bc5706bc66a2832790ca25aa1de3dc908c9073977431744be`）FAIL（P0 0・P1 1・P2 5）。6 件とも直した。要約は `review_feedback/OPS-003_A8_summary.md`
+- **本番への反映**: 2026-12-29 17:26 に `6e1b2a9`（PR 31・33・34）を反映。版 `6bd551fc-732e-48b2-9474-fd6348c1ee73`、前の版 `e53e94dd-c5ea-4e55-9772-de51d816b657`。Ryota が決定カード「マージした変更を、アンカレ・ステップの本番に反映してよいですか？」で「今反映してよい」を選択。`npm test` は Windows（Node 26.15.0）でも 149 件 PASS。migration・secret・Webhook は触っていない。停止のボタンを押しての確認は NOT RUN
+- **NOT RUN**: A8 の修正の Codex レビュー（A9）。Access・WAF の設定（提案だけ）。Time Travel での復元
 - **自分の解釈で決めたこと**: 切替のあとは、STEP-013 より STEP-015 を先にする案にした
 - **人が確かめる項目**: (1) 管理画面に Access をかけるか (2) 切替のあとの順番
 
