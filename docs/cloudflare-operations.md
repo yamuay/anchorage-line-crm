@@ -100,9 +100,11 @@ Cloudflare に登録した値は、画面でもコマンドでも読み出せま
 3. Ryota の許可のあと、**直前にもう一度 1 の 2 つ（SHA が同じ・`git status --short` が空）を確かめてから**、`npm run deploy`（作業フォルダは、ほかのセッションも使うため）
 4. `https://step.anchorage.asia/admin` を開いて確かめる
 
-戻すときは「Deployments」で前の版を選べますが、**`ec713b1` より前には戻しません**（返信の添付が落ちるため。`docs/deploy-step-014.md`）。版を戻しても、データベースは戻りません。
+戻すときは「Deployments」で前の版を選べますが、**切替の前でも、`ec713b1` より前には戻しません**（返信の添付が落ちるため。`docs/deploy-step-014.md`）。版を戻しても、データベースは戻りません。
 
-**切替（1/6）のあとに戻せるのは、2026-12-29 に反映した版 `6bd551fc-732e-48b2-9474-fd6348c1ee73`（コミット `6e1b2a9`。「配信をすべて止める」がある最初の版）か、それより新しい版だけです。** その前の `e53e94dd-…` には戻しません。 前の版は停止のスイッチを見ないので、「停止中」のつもりでも配信が動き、プロラインと二重に届くおそれがあります。戻せる版が無いときは、停止中のまま、直した版を出します。
+**切替（1/6）のあとに「Deployments」で戻せるのは、最後に secret を登録したときにできた版か、それより新しい版だけです。** 版にはコードだけでなく secret も含まれます。それより前の版に戻すと、LINE の値も前のもの（切替の前の版なら、テスト用の LINE）に戻り、本番の受信はすべて 401、送信も失敗します。その間に届いたメッセージは残らず、管理画面はふつうに開くので、画面だけでは気づけません。2026-12-29 の版 `6bd551fc-…` にも、その前の `e53e94dd-…` にも戻しません。
+
+戻せる版が無いときは、「配信をすべて止める」を押し、直した版を上の手順で反映します（反映では、今の secret がそのまま残る）。前のコードに戻すときも、`6e1b2a9`（「配信をすべて止める」がある最初のコミット）以降の内容にします。それより前のコードは停止のスイッチを見ないので、「停止中」のつもりでも配信が動き、プロラインと二重に届くおそれがあります。
 
 ## 8. 困ったとき
 
@@ -133,6 +135,7 @@ Cloudflare に登録した値は、画面でもコマンドでも読み出せま
 - Workers の上限と料金：https://developers.cloudflare.com/workers/platform/limits/ 、https://developers.cloudflare.com/workers/platform/pricing/
 - D1 の上限と料金：https://developers.cloudflare.com/d1/platform/limits/ 、https://developers.cloudflare.com/d1/platform/pricing/
 - D1 の枠を超えると失敗する（2026-09-01 から）：https://developers.cloudflare.com/changelog/post/2026-09-01-d1-free-tier-limit-enforcement/
+- 版と secret、版を戻すとき：https://developers.cloudflare.com/workers/versions-and-deployments/ 、https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/
 - D1 の書き出しの間は、ほかの問い合わせを受けられない：https://developers.cloudflare.com/d1/best-practices/import-export-data/
 - D1 Time Travel：https://developers.cloudflare.com/d1/reference/time-travel/
 - R2 の料金：https://developers.cloudflare.com/r2/pricing/
