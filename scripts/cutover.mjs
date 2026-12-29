@@ -1,7 +1,8 @@
 // 切替当日に使うSQLを作る（このスクリプト自体は通信も書き込みもしない）。画面には件数だけを出す
 // 使い方:
-//   node scripts/cutover.mjs <書き出し.json> --until "2027-01-06 09:00" --match <match.json> --scenarios <scenarios.json> [--menus <menus.json>] [--out import-data/cutover]
-//     --until  プロラインの配信を止めた日時（日本時間）。これ以降の予定だけをCRMで再開する
+//   node scripts/cutover.mjs <書き出し.json> --from "2027-01-06 08:20" --until "2027-01-06 09:00" --match <match.json> --scenarios <scenarios.json> [--menus <menus.json>] [--out import-data/cutover]
+//     --from   プロラインを止め始めた日時（最初の通を「工事中」にした時刻。日本時間）。これより 30 分以上前に予定が過ぎていた人は、止まっていると見なして再開しない
+//     --until  プロラインの配信を止め終わった日時。これより前にプロラインが送った分は、送信済みとして数える
 //     --scenarios  画面で編集したシナリオ。直前に次で書き出す（編集後の位置から再開するために必要）
 //       node scripts/d1-check.mjs --save import-data/scenarios.json "SELECT id,data,enabled,rev FROM scenarios"
 //     --menus  link-menus.mjs --read の結果。お客様に今表示されているメニューを引き継ぐ
@@ -29,18 +30,19 @@ const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
 const die = (m) => { console.error(m); process.exit(1); };
 const json = (f) => (f ? JSON.parse(readFileSync(f, 'utf8')) : {});
-const until = parseJst(opt('--until')), out = opt('--out');
-if (!args[0] || args[0].startsWith('--') || until == null || !opt('--match') || !opt('--scenarios')) die('使い方はこのファイルの先頭を見てください');
+const until = parseJst(opt('--until')), from = parseJst(opt('--from')), out = opt('--out');
+if (!args[0] || args[0].startsWith('--') || until == null || from == null || !opt('--match') || !opt('--scenarios')) die('使い方はこのファイルの先頭を見てください');
+if (from > until || until - from > 4 * 3600e3) die('--from（止め始めた時刻）と --until（止め終わった時刻）を確かめてください');
 const data = json(args[0]), match = json(opt('--match'));
 const scenarios = json(opt('--scenarios'))[0]?.results;
 if (!Array.isArray(scenarios)) die('--scenarios のファイルが正しくありません。書き出し直してください');
 const since = opt('--since'), first = since ? json(join(since, 'first.json')) : null;
-if (since && (!first.state || first.until !== until)) die('--since には、同じ --until で当日の最初に作ったフォルダを指定してください');
+if (since && (!first.state || first.until !== until || first.from !== from)) die('--since には、同じ --from と --until で当日の最初に作ったフォルダを指定してください');
 // 朝の書き出しをまちがえてもう一度使うと、そのあとに増えた人が漏れる
 if (since && !(Date.parse(data.exported_at) > Date.parse(first.exported_at))) die('--since の書き出しが、1 回目より新しくありません。もう一度書き出したファイルを指定してください');
 const newest = Object.values(data.rooms).flat().reduce((a, m) => Math.max(a, timeOf(m) || 0), 0);
 const r = convertAll(data, { idMap: match.idMap, extra: match.extra });
-const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now(), first });
+const c = buildCutover(data, r, { until, from, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now(), first });
 const count = (l, f) => l.reduce((a, x) => { const k = f(x); a[k] = (a[k] || 0) + 1; return a; }, {});
 console.log(JSON.stringify({
   履歴の最新: new Date(newest + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' '),
@@ -58,6 +60,6 @@ if (out) {
   mkdirSync(out, { recursive: true });
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
   writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
-  if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, now: c.run, exported_at: data.exported_at, held: c.held, state: c.state }));
+  if (!first) writeFileSync(join(out, 'first.json'), JSON.stringify({ until, from, now: c.run, exported_at: data.exported_at, held: c.held, state: c.state }));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);
 }

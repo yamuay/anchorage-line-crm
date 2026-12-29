@@ -54,11 +54,17 @@ if (mode === '--read') {
   const out = opt('--out'); if (!out) die('--out を指定してください');
   // 切り戻しの控えを、あとから読んだもので上書きしない
   if (existsSync(join(out, 'original.json'))) die(`${out} には、もう控えがあります。別のフォルダを指定してください`);
-  const ids = await followers();
+  let ids = await followers();
   const list = await api('GET', 'richmenu/list'); if (list.status !== 200) die(`メニューの一覧を取得できませんでした（${list.status}）`);
   const def = await api('GET', 'user/all/richmenu');
   if (![200, 404].includes(def.status)) die(`既定のメニューを取得できませんでした（${def.status}）`); // 404 は「既定なし」
   const keys = keyById(list.body.richmenus), { got, failed } = await currentMenus(ids);
+  // 読んでいる間に友だちになった人も読む
+  for (let i = 0; i < 5; i++) {
+    const more = (await followers()).filter((u) => !(u in got)); if (!more.length) break;
+    const r = await currentMenus(more); Object.assign(got, r.got); if (r.failed) die('メニューを読めない人がいるため、控えを作っていません。もう一度実行してください');
+  }
+  ids = Object.keys(got);
   // 読めない人がいる控えで元に戻すと、その人の個別の設定を外してしまうので、控えを作らない
   if (failed) die(`メニューを読めない人が ${failed} 人いるため、控えを作っていません。もう一度実行してください`);
   const menus = {}; for (const [u, id] of Object.entries(got)) if (keys[id]) menus[u] = keys[id];
@@ -83,8 +89,11 @@ if (mode === '--apply') {
   const o = json(opt('--original') || die('--original を指定してください'));
   if (!o.users || !('default' in o)) die('--original のファイルが正しくありません');
   ({ groups } = bulkGroups(Object.fromEntries(Object.entries(o.users).filter(([, id]) => id)), new Proxy({}, { get: (_, k) => k })));
-  // もともと個別の設定がなかった人と、朝の控えのあとに友だちになった人
-  unlink = [...new Set([...Object.keys(o.users), ...await followers()])].filter((u) => !o.users[u]);
+  // もともと個別の設定がなかった人と、控えのあとに友だちになって CRM のメニューが付いた人（プロラインが付けたメニューは残す）
+  const list = await api('GET', 'richmenu/list'); if (list.status !== 200) die(`メニューの一覧を取得できませんでした（${list.status}）`);
+  const crm = new Set(list.body.richmenus.filter((m) => m.name?.startsWith('crm-')).map((m) => m.richMenuId));
+  const later = await currentMenus((await followers()).filter((u) => !(u in o.users))); if (later.failed) die('メニューを読めない人がいます。もう一度実行してください');
+  unlink = [...Object.keys(o.users).filter((u) => !o.users[u]), ...Object.keys(later.got).filter((u) => crm.has(later.got[u]))];
   defaultId = o.default;
 }
 const total = groups.reduce((n, g) => n + g[1].length, 0);

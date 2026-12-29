@@ -110,13 +110,13 @@ export class Engine {
   // depth は IF-THENルールから呼ばれた深さ（ルールの輪を止めるため）
   async applyActions(userId, a = {}, depth = 0) {
     const added = a.tagsAdd || [];
-    const res = await this.db.batch([
-      ...(a.tagsAdd || []).map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
+    const res = added.length || a.tagsRemove?.length ? (await this.db.batch([
+      // タグだけが変わるときも、切替の最後の差分（scripts/lib/cutover.mjs）で「CRM が先に動かした人」と分かるように、更新の時刻を同じ一括処理で変える
+      this.db.prepare(`UPDATE users SET updated_at=? WHERE user_id=? AND (EXISTS (SELECT 1 FROM json_each(?) j WHERE j.value NOT IN (SELECT tag FROM user_tags t WHERE t.user_id=users.user_id))
+        OR EXISTS (SELECT 1 FROM user_tags t WHERE t.user_id=users.user_id AND t.tag IN (SELECT value FROM json_each(?))))`).bind(this.now(), userId, JSON.stringify(added), JSON.stringify(a.tagsRemove || [])),
+      ...added.map((tag) => this.db.prepare('INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?,?)').bind(userId, tag)),
       ...(a.tagsRemove || []).map((tag) => this.db.prepare('DELETE FROM user_tags WHERE user_id=? AND tag=?').bind(userId, tag)),
-    ]);
-    // タグだけが変わったときも、切替の最後の差分（scripts/lib/cutover.mjs）で「CRM が先に動かした人」と分かるようにする
-    // 書けなくても、続きのシナリオやルールは動かす
-    if (res?.some((r) => r.meta?.changes)) try { await this.db.prepare('UPDATE users SET updated_at=? WHERE user_id=?').bind(this.now(), userId).run(); } catch (e) { console.error('updated_at', e?.name); }
+    ])).slice(1) : [];
     const f = {};
     if (a.setStore) f.store = a.setStore;
     if (a.member != null) f.member = a.member;

@@ -144,6 +144,7 @@
         state.settled = !changed.length && next.length === before.size;
         state.contacts = next; const ids = new Set(next.map((c) => String(c.id)));
         for (const id of Object.keys(state.rooms)) if (!ids.has(id)) delete state.rooms[id];
+        for (const c of changed) delete state.rooms[c.id]; // 読み直しに失敗したとき、古い履歴を残さない
         if (changed.length) await read(changed);
       }
       const r = check(); r.かかった分 = Math.round((Date.now() - t0) / 6e3) / 10;

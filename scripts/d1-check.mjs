@@ -13,9 +13,9 @@ if (save ? !args[2] : !file) die('使い方はこのファイルの先頭を見�
 // 失敗したときに、前の結果を今の結果とまちがえないように、先に消す
 const people = file && ['check-last.sql', 'tried.sql'].includes(basename(file));
 if (people) rmSync(`${file}.json`, { force: true });
+if (save) rmSync(save, { force: true });
 if (save && !SAVES.includes(args[2])) die('--save で書き出せるのは、手順書にある 3 つの SQL だけです');
 const text = save ? args[2] : readFileSync(file, 'utf8'), sql = readOnly(text);
-if (save) rmSync(save, { force: true });
 if (sql === '' && basename(file || '') === 'check-last.sql' && text.includes('確かめる人はいません')) { writeFileSync(`${file}.json`, '[]'); console.log('確かめる人はいません'); process.exit(0); }
 if (!sql) die('読むだけの SQL ではないため、動かしません（4-start.sql などは wrangler の --file で流す）');
 let rows;

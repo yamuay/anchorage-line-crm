@@ -86,12 +86,12 @@ test('メニューの一括切り替え: D1 から書き出した今のメニュ
 
 test('メニューの切り替えと切り戻し: 違う人だけを切り替え、戻すときは朝の控えにいない人と「既定なし」も元どおりにする', () => {
   const dir = mkdtempSync(join(tmpdir(), 'menus-')), w = (f, x) => { writeFileSync(join(dir, f), typeof x === 'string' ? x : JSON.stringify(x)); return join(dir, f); };
-  // LINE への通信は偽物。a は合っている、b は違う、c は朝の控えのあとの友だち
+  // LINE への通信は偽物。a は合っている、b は違う、c は控えのあとの友だち（CRM のメニュー）、d は控えのあとにプロラインがメニューを付けた友だち
   const mock = w('mock.mjs', `import { appendFileSync } from 'node:fs'; globalThis.setTimeout = (f) => queueMicrotask(f);
-    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1' }; let def = 'richmenu-5';
+    const now = { a: 'richmenu-1', b: 'richmenu-2', c: 'richmenu-1', d: 'richmenu-9' }; let def = 'richmenu-5';
     globalThis.fetch = async (u, o = {}) => { const p = String(u).replace('https://api.line.me/v2/bot/', ''), m = o.method || 'GET'; if (m !== 'GET') appendFileSync(${JSON.stringify(join(dir, 'log'))}, m + ' ' + p + ' ' + (o.body || '') + '\\n');
       const j = (b, status = 200) => Response.json(b, { status }); if (p === 'info') return j({ basicId: '@bqy7929t', premiumId: '@anchoragekick' });
-      if (p.startsWith('followers')) return j({ userIds: ['a', 'b', 'c'] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
+      if (p.startsWith('followers')) return j({ userIds: ['a', 'b', 'c', 'd'] }); if (p === 'richmenu/list') return j({ richmenus: [{ richMenuId: 'richmenu-1', name: 'crm-x' }, { richMenuId: 'richmenu-9', name: 'pl' }] }); if (p.startsWith('richmenu/bulk/link')) { for (const x of JSON.parse(o.body).userIds) now[x] = JSON.parse(o.body).richMenuId; return j({}, 202); }
       if (p.startsWith('richmenu/bulk')) { if (!process.env.STUCK) for (const x of JSON.parse(o.body).userIds) now[x] = null; return j({}, 202); }
       if (p.startsWith('user/all/richmenu')) { if (m === 'POST') def = p.split('/').at(-1); if (m === 'DELETE') def = null; return def ? j({ richMenuId: def }) : j({}, 404); } if (/^user\\/\\w\\/richmenu/.test(p)) return now[p[5]] ? j({ richMenuId: now[p[5]] }) : j({}, 404); return j({}); };`);
   const token = w('t.json', { LINE_SOURCE_ACCESS_TOKEN: 'x' }), keys = Object.keys(RICH_MENUS);
@@ -102,4 +102,10 @@ test('メニューの切り替えと切り戻し: 違う人だけを切り替え
     assert.deepEqual(go('--rollback', '--original', w('o.json', { default: null, users: { a: 'richmenu-9', b: null } })), ['POST richmenu/bulk/link {"richMenuId":"richmenu-9","userIds":["a"]}', 'POST richmenu/bulk/unlink {"userIds":["b","c"]}', 'DELETE user/all/richmenu']);
     process.env.STUCK = '1'; go('--rollback', '--original', join(dir, 'o.json')); // 受け付けられても外れていなければ、失敗にする
   } finally { delete process.env.STUCK; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('再開位置: 止める作業の間に予定が来た人は、「止まっている」とみなさない', () => {
+  const room = [sent('53', 0, '2026-12-30T08:40')], start = jst('2027-01-06T08:20'), end = jst('2027-01-06T09:15'); // 53 番の 2 通目の予定は 08:40
+  assert.deepEqual(resumePoints(room, end), []); assert.equal(resumePoints(room, end, start).length, 1);
+  assert.deepEqual(resumePoints([sent('53', 0, '2026-12-30T07:40')], end, start), []); // 止め始める前から過ぎていた人は、これまでどおり外す
 });

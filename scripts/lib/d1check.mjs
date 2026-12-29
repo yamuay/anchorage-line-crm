@@ -14,3 +14,12 @@ export function summary(rows) {
   for (const r of list) { const k = r.理由 ?? `${r.結果} ${r.結果 === '不明' && /^[^:]*#\d+:/.test(r.内容) ? `${r.内容.split(':')[0]}（失敗の記録）` : r.内容}`; n[k] = (n[k] || 0) + 1; }
   return { ...(rows[0] && '編集されたシナリオ' in rows[0] ? { 編集されたシナリオ: rows[0].編集されたシナリオ } : {}), 行数: list.length, 人数: new Set(list.map((r) => r.user_id)).size, 内訳: n };
 }
+// 文の切れ目で分け、1 回分を Windows で渡せる長さ（約 3 万字）より短くまとめる。長すぎる文があれば null
+export function pieces(text, max = 20_000) {
+  const out = [];
+  for (const s of text.split(/(?<=;)\n(?=(?:INSERT|UPDATE|DELETE|SELECT)\s)/)) {
+    if (s.length > max) return null;
+    if (out.length && out.at(-1).length + s.length < max) out[out.length - 1] += `\n${s}`; else out.push(s);
+  }
+  return out;
+}

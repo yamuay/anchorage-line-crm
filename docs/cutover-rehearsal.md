@@ -43,14 +43,17 @@ node scripts/fetch-followers.mjs <書き出し> <トークン> import-data/follo
 node scripts/d1-check.mjs --save import-data/scenarios-rehearsal.json "SELECT id,data,enabled,rev FROM scenarios"
 
 # 友だち・タグ・再開する人の SQL（書き込みなし）
-node scripts/cutover.mjs <書き出し> --until "<止めた時刻>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
+node scripts/cutover.mjs <書き出し> --from "<止めた時刻>" --until "<止めた時刻>" --match import-data/followers-rehearsal/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --out import-data/cutover-rehearsal
 
 # 増えた履歴だけのファイル（書き込みなし。--upload はしない）
 node scripts/import-proline.mjs <書き出し> --chunks import-data/chunks-rehearsal --prefix rehearsal --after import-data/chunks --match import-data/followers-rehearsal/match.json
 
+# 取れない画像の確認（取得できるかだけを調べ、書き込みなし）。出た「失敗した画像」のキーを控え、当日と比べる
+node scripts/copy-chat-media.mjs import-data/chunks-rehearsal/media.json --bucket anchorage-line-media --check
+
 # 2 回目（最後の差分）の練習：ブラウザで run({ fresh: true }) → save() のあと。書き込みなし
 node scripts/fetch-followers.mjs <2回目の書き出し> <トークン> import-data/followers-rehearsal2
-node scripts/cutover.mjs <2回目の書き出し> --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
+node scripts/cutover.mjs <2回目の書き出し> --from "<1回目と同じ時刻>" --until "<1回目と同じ時刻>" --match import-data/followers-rehearsal2/match.json --scenarios import-data/scenarios-rehearsal.json --menus import-data/menus-rehearsal/menus.json --since import-data/cutover-rehearsal --out import-data/cutover-rehearsal2
 
 # 確認の SQL が、この PC から動くか（本番 D1 の読み取り。許可のあと。まだ何も入れていないので「この回の印 0」が正しい）
 node scripts/d1-check.mjs import-data/cutover-rehearsal/check.sql

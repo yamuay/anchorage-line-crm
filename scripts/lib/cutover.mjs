@@ -6,7 +6,7 @@ import { SCENARIOS, mergeScenarios, remapSteps } from '../../src/scenarios.js';
 import { SWITCH_SQL } from '../../src/stop.js';
 import { RICH_MENUS } from '../../src/config/richmenus.js';
 
-export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios = [], now, first = null }) {
+export function buildCutover(data, r, { until, from = until, idMap = {}, menus = {}, scenarios = [], now, first = null }) {
   // プロラインの履歴から分かるのは「組み込みの何通目か」。画面で編集したシナリオは、編集後の位置に直す
   const edited = mergeScenarios(scenarios);
   const moved = Object.fromEntries(Object.keys(SCENARIOS).map((id) => [id, remapSteps(edited[id].steps.map((s) => s.base ?? null), SCENARIOS[id].steps.length)]));
@@ -24,7 +24,7 @@ export function buildCutover(data, r, { until, idMap = {}, menus = {}, scenarios
   let noId = 0;
   for (const c of data.contacts) {
     if (!c.is_follow) continue; // ブロック中の人には再開しない
-    const points = resumePoints(data.rooms?.[c.id] || [], until);
+    const points = resumePoints(data.rooms?.[c.id] || [], until, from);
     if (!points.length) continue;
     const user_id = lineIdOf(c.profile_url) || idMap[c.id];
     if (!user_id) { noId++; continue; }
@@ -109,7 +109,7 @@ SELECT s.編集されたシナリオ, t.* FROM (SELECT COUNT(*) AS 編集され�
         // 流せるのは、最後の差分のうち最初に流した 1 つだけ（同じファイルは何度でもよい）。配信を始めたあとも止める
         `INSERT OR IGNORE INTO flags (name,value) VALUES ('cutover_last','${now}');\n`,
         `SELECT json(CASE WHEN EXISTS (SELECT 1 FROM flags WHERE name='cutover_last' AND value='${now}') AND NOT EXISTS (SELECT 1 FROM enrollments WHERE status='active' AND created_at=${run}) THEN '{}' ELSE '別の最後の差分を流したか、もう始めています' END) AS 確認;\n`,
-        ...toSql({ users: more, tags: [], messages: [] }, run),
+        ...more.flatMap((u) => [...toSql({ users: [u], tags: [], messages: [] }, run)]),
         ...more.flatMap((u) => { const id = `'${u.user_id}'`, mine = `NOT ${touched(id)}`; return [
           ...JSON.parse(first.state[u.user_id] || '[0,0,0,[]]')[3].filter((x) => !tagsOf.get(u.user_id)?.has(x)).map((x) => `DELETE FROM user_tags WHERE user_id=${id} AND tag=${str(x)} AND ${mine};\n`),
           ...[...(tagsOf.get(u.user_id) || [])].map((x) => `INSERT OR IGNORE INTO user_tags (user_id,tag) SELECT ${id},${str(x)} WHERE ${mine};\n`),

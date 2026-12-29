@@ -24,8 +24,8 @@ const stop = (s, list) => { STOPS[s] = [...new Set([...(STOPS[s] || []), ...list
 for (const [s, sc] of Object.entries(SCENARIOS)) stop(s, sc.stopOnStart || []);
 for (const r of Object.values(REPLIES)) for (const s of r.start || []) stop(s, (r.stop || []).filter((x) => x !== s));
 
-// room: 1人分の履歴。until: プロラインの配信を止めた時刻（epoch ms）。戻り値: [{ scenario, step, next_at }]
-export function resumePoints(room, until) {
+// room: 1人分の履歴。until: プロラインの配信を止め終わった時刻（epoch ms）。from: 止め始めた時刻（止める作業の間に予定が来た人を「止まっている」とまちがえないため）。戻り値: [{ scenario, step, next_at }]
+export function resumePoints(room, until, from = until) {
   const sent = [], keywords = [];
   for (const m of room) {
     const at = timeOf(m);
@@ -44,7 +44,7 @@ export function resumePoints(room, until) {
     if (sent.some((y) => y.at > x.at && (STOPS[y.scenario] || []).includes(scenario))) continue;
     if (step >= sc.steps.length && sent.some((y) => y.at >= x.at && y.scenario === sc.next && y.index === 0)) continue; // 次へ移動済み
     const after = sc.steps[x.index].after;
-    if (computeAt(x.at, PROLINE_WAIT[`${scenario}#${x.index}`] || after) < until - GRACE) continue; // 予定を過ぎても送られていない＝止まっている
+    if (computeAt(x.at, PROLINE_WAIT[`${scenario}#${x.index}`] || after) < from - GRACE) continue; // 予定を過ぎても送られていない＝止まっている
     out.push({ scenario, step, next_at: computeAt(x.at, after) });
   }
   // キーワードで始まり、まだ1通目（3日後）が送られていない「入会特典クーポン」
@@ -52,7 +52,7 @@ export function resumePoints(room, until) {
   if (kw != null) {
     const at = computeAt(kw, SCENARIOS['30'].start);
     const later = sent.some((y) => y.at > kw && (y.scenario === '30' || (STOPS[y.scenario] || []).includes('30')));
-    if (at >= until - GRACE && !later && !out.some((o) => o.scenario === '30')) out.push({ scenario: '30', step: 0, next_at: at });
+    if (at >= from - GRACE && !later && !out.some((o) => o.scenario === '30')) out.push({ scenario: '30', step: 0, next_at: at });
   }
   return out;
 }

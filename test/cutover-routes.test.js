@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import worker from '../src/index.js';
 import { KEYWORDS } from '../src/config/content.js';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
-import { readOnly, SAVES, summary } from '../scripts/lib/d1check.mjs';
+import { pieces, readOnly, SAVES, summary } from '../scripts/lib/d1check.mjs';
 import { convertAll, freshMessages } from '../scripts/lib/proline.mjs';
 import { IMPORT_COLS } from '../src/importer.js';
 import { fakeD1 } from './fakedb.js';
@@ -153,7 +153,9 @@ test('最後の差分: 2 回目の書き出しに合わせて直し、CRM が先
   run(`UPDATE enrollments SET step=step-1, next_at=1 WHERE user_id='${U[0]}'`); // 1 回目の位置が古かったとき
   assert.throws(() => run(g['4-start.sql'])); // 最後の差分を流すまで始められない
   assert.deepEqual(two.late.map((x) => [x.id, x.履歴なし]), [['c8', true]]); // 友だちになっただけの人も、確かめる一覧に出す
-  for (let i = 0; i < 2; i++) run(g['last-users.sql']);
+  // 小分けにして流しても（d1-apply.mjs）、同じ結果になる
+  const cut = pieces(g['last-users.sql'], 1500); assert.ok(cut.length > 3); assert.equal(cut.join('\n'), g['last-users.sql']); assert.equal(pieces(g['last-users.sql'], 50), null);
+  for (const x of cut) run(x); run(g['last-users.sql']);
   assert.deepEqual(await rows('SELECT user_id,store,member,blocked FROM users ORDER BY user_id'), [[0, 'ohashi,0,0'], [1, 'hakata,1,0'], [2, 'arae,0,0'], [3, 'hakata,0,0'], [4, ',0,0'], [5, 'ohashi,0,0'], [6, 'ohashi,0,1'], [7, 'ohashi,0,0']].map(([i, x]) => `${U[i]},${x}`));
   assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[1]}' ORDER BY tag`), ['メンバー', '博多']); assert.deepEqual(await rows(`SELECT tag FROM user_tags WHERE user_id='${U[4]}'`), []);
   // 保留は 2 回目の内容。4 は 1 回目のまま、5 には足さない
@@ -279,6 +281,18 @@ test('書き出し: 欠けたまま終わったとみなさない（同じペー
     if (u.pathname.includes('/contact/')) return Response.json({ data: list().slice((p - 1) * 2, p * 2) });
     added = true; return base(u);
   }, async (x) => { const r = await x.run(); assert.deepEqual(r.問題, []); assert.equal(r.件数.友だち, 4); assert.ok(x.state.rooms.c4.length); });
+});
+
+test('書き出し: 変わった人の読み直しに失敗したら、続きから実行しても古い履歴のまま「問題なし」にしない', async () => {
+  let lists = 0, broken = true, reads = 0; const base = site();
+  await browser((u) => {
+    if (u.pathname.includes('/contact/')) { const p = Number(u.searchParams.get('page')); if (p === 1) lists++; return Response.json({ data: contacts.map((c) => (c.id === 'c1' && lists > 1 ? { ...c, social_tags: [{ name: '博多' }] } : c)).slice((p - 1) * 2, p * 2) }); }
+    if (u.pathname.includes('/c1/') && lists > 1) { reads++; if (broken) return new Response('', { status: 500 }); }
+    return base(u);
+  }, async (x) => {
+    assert.match((await x.run()).問題.join(), /履歴を読めていない人が 1 人/); assert.ok(!x.state.rooms.c1);
+    broken = false; reads = 0; assert.deepEqual((await x.run()).問題, []); assert.ok(reads); assert.ok(x.state.rooms.c1.length);
+  });
 });
 
 test('増えた履歴: 同じ秒に後から増え、並びも変わっていても、増えた1件だけを新しい番号で入れる。前の分が見つからなければ数える', () => {
