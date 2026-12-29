@@ -2,13 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import worker from '../src/index.js';
 import { KEYWORDS } from '../src/config/content.js';
 import { buildCutover } from '../scripts/lib/cutover.mjs';
-import { convertAll } from '../scripts/lib/proline.mjs';
+import { convertAll, freshMessages } from '../scripts/lib/proline.mjs';
+import { IMPORT_COLS } from '../src/importer.js';
 import { fakeD1 } from './fakedb.js';
 
 const B = 'https://step.example', jobs = [], ctx = { waitUntil: (p) => jobs.push(p) };
@@ -57,24 +58,71 @@ test('Webhook: 正しい署名だけを処理し、署名が無い・違うと�
   });
 });
 
-test('定期実行と切り戻し: 止めると、シナリオも一斉配信も送らない。1人あての予約送信は残る', async () => {
-  const e = env(), now = Date.now(), run = (sql) => e.DB.raw.exec(sql);
-  run(`INSERT INTO users (user_id,display_name,blocked,updated_at) VALUES ('U1','A',0,1)`);
-  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('U1','44',0,1,'active',1)`);
-  const bubbles = JSON.stringify([{ type: 'text', text: '配信' }]);
-  for (const [s, n] of [['scheduled', 'a'], ['sending', 'b'], ['draft', 'c'], ['done', 'd']]) run(`INSERT INTO broadcasts (status,title,bubbles,target,nonce,send_at,created_at,updated_at) VALUES ('${s}','x','${bubbles}','all','${n}',1,1,1)`);
+const seed = (e, now) => {
+  const run = (sql) => e.DB.raw.exec(sql), bubbles = JSON.stringify([{ type: 'text', text: '配信' }]);
+  run(`INSERT INTO users (user_id,display_name,blocked,updated_at) VALUES ('U1','A',0,1),('U2','B',0,1)`);
+  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('U1','44',3,1,'active',1)`);
+  for (const [st, n] of [['scheduled', 'a'], ['sending', 'b'], ['draft', 'c'], ['done', 'd']]) run(`INSERT INTO broadcasts (status,title,bubbles,target,nonce,send_at,created_at,updated_at) VALUES ('${st}','x','${bubbles}','all','${n}',1,1,1)`);
   run(`INSERT INTO broadcast_recipients (broadcast_id,user_id) VALUES (2,'U1')`);
   run(`INSERT INTO scheduled_messages (user_id,text,send_at,created_at) VALUES ('U1','個別',${now + 3600e3},1)`);
-  const { files } = buildCutover({ contacts: [], rooms: {} }, convertAll({ contacts: [], rooms: {} }), { until: 0, now });
-  for (let i = 0; i < 2; i++) run(files['stop.sql']); // 2回流しても同じ
-  assert.deepEqual((await e.DB.prepare('SELECT status FROM broadcasts ORDER BY id').all()).results.map((r) => r.status), ['draft', 'paused', 'draft', 'done']);
+  return run;
+};
+const none = () => buildCutover({ contacts: [], rooms: {} }, convertAll({ contacts: [], rooms: {} }), { until: 0, now: 5 }).files;
+const pushes = (sent) => sent.filter(([, p]) => p.startsWith('/message/'));
+
+test('配信の停止: 止めると、あとから始まったシナリオも一斉配信もルールも送らない。位置と予約は変わらず、再開すると続きから送る', async () => {
+  const e = env(), run = seed(e, Date.now()), all = async (q) => (await e.DB.prepare(q).all()).results;
+  const before = [await all('SELECT * FROM enrollments'), await all('SELECT * FROM broadcasts')];
+  for (let i = 0; i < 2; i++) run(none()['stop.sql']); // 2回流しても同じ
   await withLine(async (sent) => {
     await worker.scheduled({}, e, ctx); await settle();
-    assert.deepEqual(sent.filter(([, p]) => p.startsWith('/message/')), []);
+    assert.deepEqual(pushes(sent), []);
+    assert.deepEqual([await all('SELECT * FROM enrollments'), await all('SELECT * FROM broadcasts')], before);
     assert.equal((await e.DB.prepare('SELECT status FROM scheduled_messages').first()).status, 'waiting');
-    run(files['4-start.sql']); await worker.scheduled({}, e, ctx); await settle();
-    assert.equal(sent.filter(([, p]) => p === '/message/push').length, 1); // 再開すると続きから送る
+    // 停止の確認のあとに、管理画面やリンクから始まったもの
+    const auth = { authorization: `Basic ${btoa('o:pw')}`, 'content-type': 'application/x-www-form-urlencoded', origin: B };
+    const post = (p, o) => worker.fetch(new Request(`${B}${p}`, { method: 'POST', headers: auth, body: new URLSearchParams(o) }), e, ctx);
+    assert.equal((await post('/admin/user/U2', { op: 'start', scenario: '53' })).status, 200);
+    run(`INSERT INTO rules (name,trigger,match,actions,created_at,updated_at) VALUES ('r','tag','T','{"text":"ルール"}',1,1)`);
+    await post('/admin/user/U2', { op: 'tag_add', tag: 'T' });
+    run('UPDATE enrollments SET next_at=1'); await worker.scheduled({}, e, ctx); await settle();
+    assert.deepEqual(pushes(sent), []); assert.equal((await all("SELECT * FROM enrollments WHERE status='active'")).length, 2);
+    // 画面に「停止中」と出て、ボタンで再開できる
+    const page = await (await worker.fetch(new Request(`${B}/admin/settings`, { headers: auth }), e, ctx)).text();
+    assert.match(page, /配信：停止中/); assert.match(page, /送信待ちのシナリオ 2件/);
+    run("DELETE FROM enrollments WHERE user_id='U2'");
+    assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'go' })).text(), /配信：動いています/);
+    await worker.scheduled({}, e, ctx); await settle();
+    assert.equal((await all("SELECT step FROM enrollments"))[0].step, 4);
+    assert.ok(pushes(sent).length >= 2); // シナリオの続きと、一斉配信
+    assert.match(await (await post('/admin/settings', { op: 'delivery', to: 'stop' })).text(), /配信：停止中/);
   });
+});
+
+test('配信の停止: 確かめた直後に止めても、次の人を送り始めない。待ちを残したまま「完了」にもしない', async () => {
+  // 「送る人を確保する」直前と「次の通へ進める」直前に、割り込んで止める
+  for (const [cut, stop] of [[/SET status=1 WHERE/, "INSERT INTO flags VALUES ('delivery','stop')"], [/SET status=1 WHERE/, "UPDATE broadcasts SET status='paused' WHERE id=2"], [/SET step=step\+1/, "INSERT INTO flags VALUES ('delivery','stop')"]]) {
+    const e = env(), run = seed(e, Date.now()), prepare = e.DB.prepare; let hit = 0;
+    run("DELETE FROM broadcasts WHERE id=1"); if (!/step/.test(cut.source)) run('DELETE FROM enrollments');
+    e.DB.prepare = (sql) => { if (cut.test(sql) && !hit++) run(stop); return prepare(sql); };
+    await withLine(async (sent) => { await worker.scheduled({}, e, ctx); await settle(); assert.ok(hit); assert.deepEqual(pushes(sent), [], cut.source); });
+    assert.equal((await prepare('SELECT status FROM broadcast_recipients').first()).status, 0);
+    assert.notEqual((await prepare('SELECT status FROM broadcasts WHERE id=2').first()).status, 'done');
+  }
+});
+
+test('もう一度の切替: お客様のデータを消さず、前の回の続きは取り消して、新しい位置だけを始める。動いている間は何もしない', async () => {
+  const U1 = id(1), e = env(), run = (sql) => e.DB.raw.exec(sql), until = Date.parse('2027-01-09T09:00:00+09:00'), now = until + 3600e3;
+  const d = { contacts: [{ id: 'a', displayName: 'A', is_follow: true, profile_url: `https://x/image_${U1}.png`, tags: [] }], rooms: { a: [{ message_type: 'text', message_template_id: 'srOJix58YS', created_at: '2027/01/08 18:01:00' }, { message_type: 'text', content: '質問', reply_to: 1, created_at: '2027/01/09 10:00:00' }] } };
+  const c = buildCutover(d, convertAll(d), { until, now, again: true }), f = c.files;
+  assert.ok(!f['1-clear-test.sql']); assert.deepEqual(c.late.map((x) => [x.id, x.届いた数, x.新しい友だち]), [['a', 1, false]]);
+  run(`INSERT INTO users (user_id,blocked,updated_at) VALUES ('${U1}',0,1)`);
+  run(`INSERT INTO enrollments (user_id,scenario,step,next_at,status,created_at) VALUES ('${U1}','44',1,1,'active',1),('${U1}','21',1,1,'held',1)`);
+  const rows = async () => (await e.DB.prepare('SELECT scenario,step,status FROM enrollments ORDER BY id').all()).results.map((r) => Object.values(r).join());
+  run(f['1-again.sql']); assert.deepEqual(await rows(), ['44,1,active', '21,1,held']);
+  run(f['stop.sql']); for (let i = 0; i < 2; i++) { if (!i) run(f['1-again.sql']); run(f['3-held.sql']); }
+  assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,held']);
+  run(f['4-start.sql']); run(f['3-held.sql']); assert.deepEqual(await rows(), ['44,1,cancelled', '21,1,cancelled', '44,2,active']);
 });
 
 // ---------- プロラインの書き出し（ブラウザに貼るスクリプト） ----------
@@ -111,9 +159,60 @@ test('書き出し: 一時的な失敗はやり直し、読めない部屋が残
     return broken && u.pathname.includes('/c2/') ? new Response('', { status: 500 }) : ok(u);
   }, async (x) => {
     assert.match((await x.run()).問題.join(), /履歴を読めていない人が 1 人/); assert.equal(x.save().問題.length, 1);
-    broken = false; calls = 0; assert.deepEqual((await x.run()).問題, []); assert.equal(calls, 2); // 残りの1部屋だけ
+    broken = false; calls = 0; assert.deepEqual((await x.run()).問題, []); assert.equal(calls, 5); // 残りの1部屋（2回）と、友だちの一覧の読み直し（3回）
   });
   await browser(() => new Response('', { status: 401 }), async (x) => { await assert.rejects(x.run(), /ログインし直して/); });
+});
+
+test('書き出し: 欠けたまま終わったとみなさない（同じページの反復・総件数の不一致・空の応答・ログイン画面・途中の新着）', async () => {
+  const page = (l, p, o = {}) => Response.json({ chats: { data: l.slice(p - 1, p), current_page: p, last_page: l.length, total: l.length, ...o } });
+  const three = [0, 1, 2].map((i) => ({ message_type: 'text', content: `m${i}`, message_template_id: 'x', created_at: `2027/01/01 0${i}:00:00` }));
+  const rooms = (f) => { const ok = site(); return (u) => (u.pathname.includes('/room/') ? f(Number(u.searchParams.get('page')), u) : ok(u)); };
+  const issues = async (h) => { let r; await browser(h, async (x) => { r = [(await x.run()).問題.join(), x.check().問題.length, x.state]; }); return r; };
+  assert.equal((await issues(rooms((p) => page(three, p))))[0], '');
+  for (const f of [
+    (p) => page(three, Math.min(p, 2), { current_page: p }), // 途中から同じページが返る
+    (p) => page(three, p, { total: 5 }), // 総件数に足りない
+    (p) => (p === 2 ? page([], 1, { last_page: 3, total: 3, current_page: 2 }) : page(three, p)), // 途中のページが空
+    (p) => Response.json({ data: p === 3 ? [three[1]] : p < 3 ? [three[p - 1]] : [] }), // 総件数が無く、2ページ目より後で反復
+  ]) assert.match((await issues(rooms(f)))[0], /履歴を読めていない人が 3 人/);
+  assert.match((await issues(rooms(() => Response.json({ data: [] }))))[0], /履歴が 0 件/);
+  await browser(rooms(() => new Response('<html>login</html>')), async (x) => { await assert.rejects(x.run(), /ログインが切れて/); });
+  // 読んでいる間に友だちが増えたら、その人の履歴も読む
+  let added = false; const base = site(), list = () => [...contacts, ...(added ? [{ ...contacts[0], id: 'c4', profile_url: `https://x/image_${id(4)}.png` }] : [])];
+  await browser((u) => {
+    const p = Number(u.searchParams.get('page'));
+    if (u.pathname.includes('/contact/')) return Response.json({ data: list().slice((p - 1) * 2, p * 2) });
+    added = true; return base(u);
+  }, async (x) => { const r = await x.run(); assert.deepEqual(r.問題, []); assert.equal(r.件数.友だち, 4); assert.ok(x.state.rooms.c4.length); });
+});
+
+test('増えた履歴: 同じ秒に後から増え、並びも変わっていても、増えた1件だけを新しい番号で入れる。見分けられなければ数える', () => {
+  const row = (body, n, o = {}) => ({ user_id: 'U1', direction: 'in', kind: 'text', body, media_url: null, at: 1000, ext_id: `proline:c:1000:${n}`, ...o }), prev = (l) => l.map((m) => IMPORT_COLS.map((k) => m[k]));
+  const old = [row('あ', 0), row('い', 1)];
+  const r = freshMessages([row('新', 0), row('い', 1), row('あ', 2), row('別の秒', 0, { ext_id: 'proline:c:2000:0' })], prev(old));
+  assert.deepEqual(r.fresh.map((m) => [m.body, m.ext_id]), [['新', 'proline:c:1000:2'], ['別の秒', 'proline:c:2000:0']]); assert.equal(r.unclear, 0);
+  assert.deepEqual(freshMessages([row('い', 0), row('あ', 1)], prev(old)), { fresh: [], unclear: 0 }); // 並びだけが変わった
+  assert.deepEqual(freshMessages([row('あ', 0), row('あ', 1), row('い', 2)], prev(old)).fresh.map((m) => m.ext_id), ['proline:c:1000:2']); // 同じ文がもう1件
+  assert.deepEqual(freshMessages([row('x', 0), row('y', 1), row('z', 2)], prev(old)), { fresh: [], unclear: 1 });
+});
+
+test('取り込みの照合: 未登録・余分・待ち・失敗・件数ちがいを分けて数え、全部そろったときだけ完了にする', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-'));
+  const check = (rows) => {
+    writeFileSync(join(dir, 'rows.json'), JSON.stringify([{ results: rows }]));
+    const r = spawnSync(process.execPath, ['scripts/check-import.mjs', join(dir, 'rows.json'), dir], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+    return [r.status, JSON.parse(r.stdout)];
+  };
+  const a = { key: 'a', n: 2, status: 'done', inserted: 2 }, b = { key: 'b', n: 3, status: 'done', inserted: 3 };
+  try {
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify([{ key: 'a', n: 2 }, { key: 'b', n: 3 }]));
+    assert.deepEqual([check([a, b])[0], check([a, b])[1].判定], [0, '完了']);
+    for (const [rows, k] of [[[a], '登録されていないファイル'], [[a, b, { ...a, key: 'c' }], '予定にないファイル'], [[a, { ...b, n: 4 }], '件数の登録がちがうファイル'], [[a, { ...b, status: 'pending', inserted: null }], '待ち'],
+      [[a, { ...b, status: 'error', inserted: null }], '失敗'], [[a, { ...b, inserted: null }], '入った件数の記録がないファイル'], [[a, { ...b, inserted: 1 }], '入った件数が予定とちがうファイル']]) {
+      const [status, out] = check(rows); assert.equal(status, 1, k); assert.equal(out[k], 1, k);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('増えた履歴: --after を2つ付けると、どちらのフォルダにも無いものだけになる', () => {

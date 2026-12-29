@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { chunks, convertAll, toSql } from './lib/proline.mjs';
+import { chunks, convertAll, freshMessages, toSql } from './lib/proline.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
@@ -86,12 +86,13 @@ console.log(JSON.stringify({
 if (chunkDir) {
   if (!/^\w+$/.test(prefix || '')) die('--prefix に書き出し日などの半角英数字を指定してください（例 20261219）');
   if (existsSync(chunkDir) && readdirSync(chunkDir).length) die(`${chunkDir} は空ではありません。別のフォルダを指定してください`);
-  mkdirSync(chunkDir, { recursive: true });
   const list = []; let size = 0;
-  const prev = new Set();
+  const prev = [];
   // --after は何度でも付けられる（前日に先に入れた分がある場合など）
-  for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.add(row.at(-1));
-  const fresh = r.messages.filter((m) => !prev.has(m.ext_id));
+  for (const dir of args.flatMap((a, i) => (a === '--after' ? [args[i + 1]] : []))) for (const c of JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))) for (const row of JSON.parse(readFileSync(join(dir, c.file), 'utf8'))) prev.push(row);
+  const { fresh, unclear } = freshMessages(r.messages, prev);
+  if (unclear) die(`同じ秒に増えた履歴のうち、前の分と見分けられないものが ${unclear} か所あります。ファイルは作っていません。書き出し直しても同じなら、Claude が中身を確かめます`);
+  mkdirSync(chunkDir, { recursive: true });
   for (const c of chunks(fresh)) {
     const name = `${prefix}-${String(list.length + 1).padStart(4, '0')}.json`;
     writeFileSync(join(chunkDir, name), c.json); size += Buffer.byteLength(c.json);

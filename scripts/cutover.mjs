@@ -10,7 +10,9 @@
 //   2-users.sql       友だち・店舗・会員状態・タグを入れる
 //   3-held.sql        配信途中のシナリオを「保留」で入れる（まだ送信されない）
 //   4-start.sql       保留を解除して配信を始める。プロラインの配信停止と本番の動作確認が済んでから流す
-//   stop.sql          元に戻すとき用。CRMのシナリオ配信をすべて保留にし、送信中・予約の一斉配信も止める
+//   stop.sql          元に戻すとき用。管理画面の「配信をすべて止める」と同じ（シナリオ・一斉配信・ルールの自動メッセージを止める）
+//   late.json         プロラインを止めたあとに動きがあった人（名前とIDが入る。画面には人数だけ）。配信を始める前に1人ずつ確かめる
+//   一度戻してから、もう一度切り替えるときは --again を付ける。1-clear-test.sql の代わりに、お客様のデータを消さない 1-again.sql ができる
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { convertAll, parseJst } from './lib/proline.mjs';
@@ -27,13 +29,14 @@ const scenarios = json(opt('--scenarios'))[0]?.results;
 if (!Array.isArray(scenarios)) die('--scenarios のファイルが正しくありません。書き出し直してください');
 const newest = Object.values(data.rooms).flat().reduce((a, m) => Math.max(a, parseJst(m.created_at) || 0), 0);
 const r = convertAll(data, { idMap: match.idMap, extra: match.extra });
-const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now() });
+const c = buildCutover(data, r, { until, idMap: match.idMap, menus: json(opt('--menus')), scenarios, now: Date.now(), again: args.includes('--again') });
 const count = (l, f) => l.reduce((a, x) => { const k = f(x); a[k] = (a[k] || 0) + 1; return a; }, {});
 console.log(JSON.stringify({
   履歴の最新: new Date(newest + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' '),
   友だち: { 合計: c.users.length, 送信可能: c.users.filter((u) => !u.blocked).length, ブロック中: c.users.filter((u) => u.blocked).length, メンバー: c.users.filter((u) => u.member).length },
   タグ: r.tags.length, メニュー: count(c.users.filter((u) => !u.blocked), (u) => u.rich_menu || '未決定'),
   再開する人: new Set(c.held.map((h) => h.user_id)).size, 再開するシナリオ: count(c.held, (h) => h.scenario),
+  停止後に動きがあった人: c.late.length, うち新しい友だち: c.late.filter((x) => x.新しい友だち).length,
   IDがなく再開できない人: c.noId, 店舗が未決定のメンバー: c.users.filter((u) => u.member && !u.blocked && !u.store).length,
 }, null, 2));
 if (c.off.length) console.error(`注意: 停止中のシナリオがあります（番号 ${c.off.join('、')}）。有効にするまで、途中の人にも送られません`);
@@ -42,6 +45,7 @@ if (out) {
   if (existsSync(out) && readdirSync(out).length) die(`${out} は空ではありません。別のフォルダを指定してください`);
   mkdirSync(out, { recursive: true });
   for (const [f, sql] of Object.entries(c.files)) writeFileSync(join(out, f), sql);
+  writeFileSync(join(out, 'late.json'), JSON.stringify(c.late, null, 1));
   // link-menus.mjs --apply に渡す（送信できる人だけ）
   writeFileSync(join(out, 'users-menu.json'), JSON.stringify(Object.fromEntries(c.users.filter((u) => !u.blocked && u.rich_menu).map((u) => [u.user_id, u.rich_menu]))));
   console.log(`${Object.keys(c.files).join(' / ')} を ${out} に作りました（まだ何も書き込んでいません）`);

@@ -8,6 +8,7 @@ import { findKeyword, keywordRules } from './extras.js';
 import { personToken } from './links.js';
 import { runRules } from './rules.js';
 import { applyInflow } from './inflow.js';
+import { RUNNING } from './stop.js';
 import { incomingRow, saveIncoming, outgoingStatements, storeContent, deleteContent, describe } from './messages.js';
 
 export { SCENARIOS, REPLIES, KEYWORDS, STORES };
@@ -164,7 +165,7 @@ export class Engine {
     let sent = 0;
     // 停止中のシナリオの人は、その位置のまま待つ
     const off = JSON.stringify(Object.entries(await this.scenarios()).filter(([, s]) => !s.enabled).map(([id]) => id));
-    const waiting = "status='active' AND scenario NOT IN (SELECT value FROM json_each(?))";
+    const waiting = `status='active' AND scenario NOT IN (SELECT value FROM json_each(?)) AND ${RUNNING}`;
     for (let round = 0; round < maxRounds; round++) {
       const now = this.now();
       const due = await this.db.prepare(`SELECT * FROM enrollments WHERE ${waiting} AND next_at<=? ORDER BY next_at LIMIT 100`).bind(off, now).all();
@@ -191,14 +192,14 @@ export class Engine {
     }
     // 状態を先に進めてから送る（二重送信防止）
     if (e.step >= sc.steps.length) {
-      const r = await this.db.prepare("UPDATE enrollments SET status='done' WHERE id=? AND status='active'").bind(e.id).run();
+      const r = await this.db.prepare(`UPDATE enrollments SET status='done' WHERE id=? AND status='active' AND ${RUNNING}`).bind(e.id).run();
       if (r.meta?.changes === 0) return;
       if (sc.next) await this.enroll(e.user_id, sc.next, { viaNext: true });
       return;
     }
     const step = sc.steps[e.step];
     const nextAt = computeAt(this.now(), step.after, this.tz);
-    const r = await this.db.prepare("UPDATE enrollments SET step=step+1, next_at=? WHERE id=? AND step=? AND status='active'").bind(nextAt, e.id, e.step).run();
+    const r = await this.db.prepare(`UPDATE enrollments SET step=step+1, next_at=? WHERE id=? AND step=? AND status='active' AND ${RUNNING}`).bind(nextAt, e.id, e.step).run();
     if (r.meta?.changes === 0) return;
     if (e.step === 0 && sc.issueCoupon) await this.issueCoupon(e.user_id, sc.issueCoupon);
     try {

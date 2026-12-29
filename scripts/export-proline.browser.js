@@ -4,6 +4,7 @@
 //   2. F12 →「Console」に、このファイルの中身をすべて貼り付けて Enter
 //   3. await exportProline.probe()  … 1 人分だけ読み、項目の名前と件数だけを表示する（中身は出さない）
 //   4. await exportProline.run()    … 全員分を読む。途中で止まったら、同じものをもう一度実行すると続きから進む
+//      （読んだものは画面のメモリにだけある。終わるまで、このタブを閉じたり更新したりしない）
 //   5. exportProline.save()         … proline-export-日付.json をダウンロードする（確認に通らないと止まる）
 // 書き出しにはお客様の情報が入る。リポジトリや import-data/ の外に置かず、取り込みが終わったら消す。
 // 画面には件数だけを出す。2026-12-19 に使った API の記録から作り直したもので、実際の画面ではまだ試していない（STEP-016）。
@@ -11,15 +12,23 @@
   const FIELDS = ['id', 'message_type', 'content', 'file_url', 'file_prev_url', 'file_name', 'webhook_history_id', 'webhook_message_id', 'message_template_id',
     'history_id', 'reply_to', 'stamp_package_id', 'stamp_id', 'is_server_error', 'created_at', 'sended_at', 'message_object'];
   const MAX_PAGES = 2000;
-  const state = { contacts: null, rooms: {}, failed: {} };
+  const state = { contacts: null, rooms: {}, failed: {}, settled: false };
   const listOf = (j) => { for (const x of [j?.chats?.data, j?.data?.data, j?.data, j?.chats, j?.contacts?.data, j]) if (Array.isArray(x)) return x; return null; };
+
+  // ページ分けの情報（総件数・今のページ・最後のページ）。無ければ undefined
+  const metaOf = (j) => { for (const x of [j?.chats, j?.contacts, j?.data, j?.meta, j]) if (x && !Array.isArray(x) && (x.last_page != null || x.total != null)) return { total: x.total, page: x.current_page, last: x.last_page }; return {}; };
 
   async function get(path, tries = 4) {
     for (let i = 1; ; i++) {
       let why;
       try {
         const r = await fetch(path, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
-        if (r.ok) { const l = listOf(await r.json()); if (l) return l; throw Object.assign(new Error('応答の形が 12/19 と違います'), { stop: true }); }
+        if (r.ok) {
+          // ログインが切れると、ログイン画面の HTML が 200 で返ることがある
+          let j = null; try { j = r.redirected ? null : JSON.parse(await r.text()); } catch { /* 下で止める */ }
+          const list = listOf(j); if (list) return { list, ...metaOf(j) };
+          throw Object.assign(new Error('応答の形が 12/19 と違います。ログインが切れていないか確かめてください'), { stop: true });
+        }
         why = `HTTP ${r.status}`;
         if (r.status === 401 || r.status === 403 || r.status === 419) throw Object.assign(new Error(`${why}。ログインし直してください`), { stop: true });
       } catch (e) { if (e.stop) throw e; why = why || e.message; }
@@ -27,17 +36,33 @@
       await new Promise((s) => setTimeout(s, (globalThis.__exportWait ?? 1000) * 2 ** i));
     }
   }
-  // 最後のページまで読む。ページ番号を見ずに同じ内容を返す画面でも、二重に入れない
-  async function pages(path) {
-    const all = []; let before = null;
+  const once = async (path) => {
+    const all = []; let before = null, total;
+    const moved = () => Object.assign(new Error('読んでいる間に件数が変わりました'), { again: true });
     for (let p = 1; p <= MAX_PAGES; p++) {
-      const l = await get(`${path}?page=${p}`);
+      const g = await get(`${path}?page=${p}`), l = g.list;
       // メッセージの id は取得のたびに変わるので、比べるときは使わない
       const sign = JSON.stringify(l.map((x) => [x.created_at ?? null, x.content ?? null, x.profile_url ?? null, x.displayName ?? null]));
-      if (!l.length || sign === before) return all;
+      const whole = p === 2 && l.length && sign === before; // ページ番号を見ずに、いつも全件を返す画面（12/19 の履歴がそうだった）
+      if (g.total != null) {
+        total ??= g.total;
+        if (g.total !== total) throw moved();
+      }
+      if (whole && (total == null || total === all.length)) return all;
+      if (l.length && sign === before) throw new Error(`${p} ページ目が前のページと同じです。最後まで読めたか分かりません`);
+      if (g.page != null && g.page !== p && l.length) throw new Error(`${p} ページ目を頼んだのに ${g.page} ページ目が返りました`);
       before = sign; all.push(...l);
+      if (g.last != null ? p >= g.last : !l.length) {
+        if (total != null && all.length !== total) throw moved();
+        return all;
+      }
+      if (!l.length) throw new Error(`最後（${g.last} ページ）の前の ${p} ページ目が空です`);
     }
     throw new Error('ページが多すぎます');
+  };
+  // 最後のページまで読む。総件数・ページ番号と合わない、途中で件数が変わった、というときは初めから読み直し、合わないままなら失敗にする
+  async function pages(path) {
+    for (let i = 1; ; i++) try { return await once(path); } catch (e) { if (!e.again || i >= 3) throw e; }
   }
   const contact = (c) => ({
     id: c.id, displayName: c.displayName, displayName_edited: c.displayName_edited, is_follow: c.is_follow, profile_url: c.profile_url,
@@ -58,14 +83,18 @@
       タグの合計: names.length, 読めた部屋: Object.keys(state.rooms).length, 失敗した部屋: Object.keys(state.failed).length, 履歴: msgs.length,
       最新の履歴: msgs.reduce((a, m) => ((m.created_at || '') > a ? m.created_at : a), ''),
     };
-    const ng = [];
+    const ng = [], empty = contacts.filter((c) => state.rooms[c.id] && !state.rooms[c.id].length).length;
+    result.履歴が0件の人 = empty;
     if (!contacts.length) ng.push('友だちが 0 人');
     if (new Set(contacts.map((c) => c.id)).size !== contacts.length) ng.push('同じ友だちが 2 回入っている');
     if (contacts.some((c) => c.id == null || typeof c.is_follow === 'undefined')) ng.push('友だちの id か is_follow が無い');
     if (!result.LINEのIDがある人) ng.push('profile_url から LINE の ID が 1 人も読めない');
     if (!names.some((n) => ['大橋', '博多', '荒江', '長浜'].includes(n)) || names.some((n) => !n)) ng.push('タグの名前が読めない');
+    if (!state.settled) ng.push('最後の読み直しで、友だちの一覧が落ち着くのを確かめていない（run をもう一度）');
     if (contacts.some((c) => !state.rooms[c.id])) ng.push(`履歴を読めていない人が ${contacts.filter((c) => !state.rooms[c.id]).length} 人`);
     if (!msgs.length || msgs.some((m) => !m.created_at && !m.sended_at)) ng.push('履歴が 0 件か、日時の無いものがある');
+    // 12/19 は 2,200 人ほどのうち、履歴の無い人はほとんどいなかった。多いときは、読めていない疑い
+    if (empty > Math.max(5, contacts.length * 0.05)) ng.push(`履歴が 0 件の人が ${empty} 人と多い`);
     if (msgs.some((m) => String(m.message_object).includes('[object Object]'))) ng.push('message_object が文字列になっていない');
     if (!msgs.some((m) => m.message_template_id)) ng.push('message_template_id が 1 件も無い（配信の途中の位置が分からない）');
     return { 件数: result, 問題: ng };
@@ -74,24 +103,40 @@
   globalThis.exportProline = {
     state,
     async probe() {
-      const l = await get('/api/chat/contact/paginate?page=1'), c = l.find((x) => x.is_follow) || l[0];
-      const room = c ? await get(`/api/chat/room/${c.id}/paginate?page=1`) : [];
+      const g = await get('/api/chat/contact/paginate?page=1'), l = g.list, c = l.find((x) => x.is_follow) || l[0];
+      const h = c ? await get(`/api/chat/room/${c.id}/paginate?page=1`) : { list: [] }, room = h.list;
       const type = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v]));
-      const r = { 友だちの1ページの人数: l.length, 友だちの項目: type(c), タグの項目: type((c?.tags || c?.social_tags || [])[0]), 履歴の1ページの件数: room.length, 履歴の項目: type(room[0]) };
+      const r = { 友だちの1ページの人数: l.length, 友だちの総数とページ数: [g.total ?? null, g.last ?? null], 履歴の総数とページ数: [h.total ?? null, h.last ?? null], 友だちの項目: type(c), タグの項目: type((c?.tags || c?.social_tags || [])[0]), 履歴の1ページの件数: room.length, 履歴の項目: type(room[0]) };
       console.log(JSON.stringify(r, null, 1)); return r;
     },
-    async run({ parallel = 3 } = {}) {
+    // fresh: true … 前に読んだものを捨てて、全員分を読み直す（切替の当日、Webhook を変えたあとの 2 回目に使う）
+    async run({ parallel = 3, fresh = false } = {}) {
       const t0 = Date.now();
-      state.contacts ??= (await pages('/api/chat/contact/paginate')).map(contact);
-      const queue = state.contacts.filter((c) => !state.rooms[c.id]); state.failed = {};
-      console.log(`友だち ${state.contacts.length} 人。残り ${queue.length} 人の履歴を読みます`);
+      if (fresh) Object.assign(state, { contacts: null, rooms: {} });
+      state.failed = {}; state.settled = false;
+      const list = async () => (await pages('/api/chat/contact/paginate')).map(contact);
+      state.contacts ??= await list();
       let n = 0;
-      await Promise.all(Array.from({ length: parallel }, async () => {
-        for (let c; (c = queue.shift());) {
-          try { state.rooms[c.id] = (await pages(`/api/chat/room/${c.id}/paginate`)).map(message); } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
-          if (++n % 100 === 0) console.log(`${n} 人まで完了`);
-        }
-      }));
+      const read = async (queue) => {
+        console.log(`友だち ${state.contacts.length} 人。残り ${queue.length} 人の履歴を読みます`);
+        const done = await Promise.allSettled(Array.from({ length: parallel }, async () => {
+          for (let c; (c = queue.shift());) {
+            try { state.rooms[c.id] = (await pages(`/api/chat/room/${c.id}/paginate`)).map(message); } catch (e) { state.failed[c.id] = e.message; if (e.stop) { queue.length = 0; throw e; } }
+            if (++n % 100 === 0) console.log(`${n} 人まで完了`);
+          }
+        }));
+        const bad = done.find((d) => d.status === 'rejected'); if (bad) throw bad.reason;
+      };
+      await read(state.contacts.filter((c) => !state.rooms[c.id]));
+      // 読んでいる間に増えた・変わった友だちを、一覧の読み直しで拾う。前回と同じになるまで（3 回まで）
+      for (let i = 0; i < 3 && !state.settled; i++) {
+        const before = new Map(state.contacts.map((c) => [c.id, JSON.stringify(c)])), next = await list();
+        const changed = next.filter((c) => before.get(c.id) !== JSON.stringify(c));
+        state.settled = !changed.length && next.length === before.size;
+        state.contacts = next; const ids = new Set(next.map((c) => String(c.id)));
+        for (const id of Object.keys(state.rooms)) if (!ids.has(id)) delete state.rooms[id];
+        if (changed.length) await read(changed);
+      }
       const r = check(); r.かかった分 = Math.round((Date.now() - t0) / 6e3) / 10;
       console.log(JSON.stringify(r, null, 1)); return r;
     },
@@ -105,7 +150,7 @@
       const r = check();
       if (r.問題.length && !force) { console.error(`保存を止めました: ${r.問題.join(' ／ ')}`); return r; }
       const a = document.createElement('a'), d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replaceAll('-', '');
-      a.href = URL.createObjectURL(new Blob(exportProline.parts(), { type: 'application/json' })); a.download = `proline-export-${d}.json`; a.click();
+      a.href = URL.createObjectURL(new Blob(exportProline.parts(), { type: 'application/json' })); a.download = `proline-export-${d}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
       return r;
     },
   };
