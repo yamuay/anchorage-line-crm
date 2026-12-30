@@ -73,6 +73,13 @@
       "passes": false,
       "owner": "claude",
       "depends_on": ["STEP-017"]
+    },
+    {
+      "id": "DOC-002",
+      "title": "履歴の取り込みの完了の記録と、運用の文書の直し（OPS-003 A10 の P2。2026-12-29）",
+      "passes": false,
+      "owner": "claude",
+      "depends_on": ["OPS-003"]
     }
   ]
 }
